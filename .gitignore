@@ -1,0 +1,13 @@
+build/
+node_modules/
+*.pyc
+__pycache__/
+pinpilot_config.py
+*.keystore
+*.jks
+*.apk
+*.idsig
+*.env
+.env.*
+.DS_Store
+local.properties
