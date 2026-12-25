@@ -1,0 +1,973 @@
+import {
+  templates,
+  demos,
+  modes,
+  palette,
+  project,
+  validate,
+  importProject,
+  candidates,
+  translate,
+  stickDelta,
+  clamp,
+  Session,
+} from './core.js'
+import { icon, logo } from './icons.js'
+import { mountScene } from './scene.js'
+
+const $ = (s) => document.querySelector(s)
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  )
+const round = (name, label, act = name) =>
+  `<button class="round" data-act="${act}" title="${label}" aria-label="${label}">${icon(name, 19)}</button>`
+const noise = () => Math.random() - 0.5
+const tabs = { console: '控制台', wave: '信号', map: '引脚映射', device: '设备' }
+const host = window.PinHost
+const load = (k) => {
+  try {
+    return JSON.parse(localStorage.getItem('pp1.' + k))
+  } catch {
+    return null
+  }
+}
+const save = (k, v) => {
+  try {
+    localStorage.setItem('pp1.' + k, JSON.stringify(v))
+  } catch {
+    toast('本机存储不可用')
+  }
+}
+let board = Object.hasOwn(demos, load('board')) ? load('board') : 'C3',
+  caps = demos[board].caps
+let id = Object.hasOwn(templates, load('template')) ? load('template') : 'arm'
+let page = 'console',
+  theme = load('theme') === 'dark' ? 'dark' : 'light',
+  mode = 'fine',
+  full = false
+let channels = [],
+  values = [],
+  actual = [],
+  history = [],
+  sig = 0,
+  frozen = null,
+  scene,
+  joy = null,
+  speed = 36
+let sim = true,
+  armed = true,
+  busy = false,
+  session,
+  token = '',
+  link = 'wifi',
+  addr = load('ip') || '192.168.4.1',
+  message = '',
+  attempt = 0,
+  devices = [],
+  scanning = false
+let notice, connectingTimer
+const active = () => sim || session?.phase === 'locked' || session?.phase === 'armed'
+const editable = () => sim || (!armed && !busy && session?.phase === 'locked')
+const boardName = () => demos[board]?.name || board
+const key = () => [sim ? 'demo' : 'board', board, id, JSON.stringify(caps)].join('.')
+const output = (c) => !modes[c.mode].read
+function toast(s) {
+  const o = $('#notice')
+  o.textContent = s
+  o.classList.add('show')
+  clearTimeout(notice)
+  notice = setTimeout(() => o.classList.remove('show'), 2550)
+}
+function init(list) {
+  if (!list)
+    try {
+      list = validate(id, load(key()), caps)
+    } catch {
+      list = project(id, caps)
+    }
+  channels = list
+  values = list.map((c) => (sim ? c.start : clamp(c.mode === 'S' ? 90 : 0, c.min, c.max)))
+  actual = list.map((c, i) => (sim && (armed || !output(c)) ? values[i] : null))
+  sig = Math.max(
+    0,
+    list.findIndex((c) => c.mode === 'A'),
+  )
+  frozen = null
+  history = list.map(() => [])
+  if (sim) for (let j = 99; j >= 0; j--) simulate(performance.now() - j * 100)
+  else session?.watch(channels)
+  mode = 'fine'
+  full = false
+}
+function simulate(t) {
+  channels.forEach((c, i) => {
+    if (c.mode === 'A')
+      values[i] = Math.round(
+        32767 + 14600 * Math.sin(t / 815) + 5200 * Math.sin(t / 219) + noise() * 1600,
+      )
+    if (c.mode === 'I') values[i] = +(Math.sin(t / 870) > 0)
+    if (!output(c)) actual[i] = values[i]
+  })
+  record(t)
+}
+function record(t) {
+  actual.forEach((v, i) => {
+    const a = history[i]
+    a.push([t, v])
+    while (a.length > 121) a.shift()
+  })
+}
+function sheet(title, html) {
+  releaseStick()
+  $('#overlay').innerHTML =
+    `<div class="shade" data-act="dismiss"></div><section role="dialog" aria-modal="true"><div class="sheetTop"><h2>${title}</h2>${round('close', '关闭')}</div>${html}</section>`
+  const bar = $('.sheetTop'),
+    dialog = $('#overlay section')
+  let start
+  bar.onpointerdown = (e) => {
+    if (e.target.closest('button')) return
+    start = e.clientY
+    bar.setPointerCapture(e.pointerId)
+  }
+  bar.onpointermove = (e) => {
+    if (start != null) dialog.style.translate = '0 ' + Math.max(0, e.clientY - start) + 'px'
+  }
+  bar.onpointerup = bar.onpointercancel = (e) => {
+    if (start != null && e.clientY - start > 86 && e.type === 'pointerup') close()
+    start = null
+    dialog.style.translate = ''
+  }
+}
+function close() {
+  $('#overlay').replaceChildren()
+}
+function cancelScan() {
+  if (!scanning) return
+  scanning = false
+  ++attempt
+  devices = []
+  host?.disconnect()
+}
+function go(next) {
+  cancelScan()
+  releaseStick()
+  full = false
+  close()
+  page = next
+  $('#notice').classList.remove('show')
+  render()
+  window.scrollTo(0, 0)
+}
+function render() {
+  releaseStick()
+  scene?.destroy()
+  scene = null
+  document.documentElement.dataset.theme = theme
+  document.body.classList.toggle('hardware', !sim)
+  host?.theme(theme === 'dark')
+  const state = sim
+    ? '模拟模式'
+    : busy
+      ? session?.phase === 'connecting' || session?.phase === 'offline'
+        ? '连接中'
+        : '等待回执'
+      : !active()
+        ? session?.phase === 'connecting'
+          ? '连接中'
+          : '已断开'
+        : link === 'wifi'
+          ? 'Wi-Fi'
+          : '蓝牙'
+  const live = !sim && active()
+  $('#root').innerHTML = `
+    <header><div class="brand">${logo}PinPilot</div>
+      <button class="status ${live ? 'live' : ''}" data-act="device"><i></i>${state}${icon('down', 15)}</button>
+      ${round(theme === 'dark' ? 'sun' : 'moon', theme === 'dark' ? '切换到轻盈模式' : '切换到工业模式', 'theme')}
+    </header>
+    <main class="${page}">${{ console: controls, wave: scope, map: mapping, device: connections }[page]()}</main>
+    ${page !== 'console' && armed && !sim ? '<button class="floating danger" data-act="stop">' + icon('stop', 15) + '停止输出</button>' : ''}
+    <nav>${Object.entries(tabs)
+      .map(
+        ([k, v]) =>
+          `<button data-act="${k}" class="${k === page ? 'on' : ''}">${icon(k, 22)}${v}</button>`,
+      )
+      .join('')}</nav>`
+  if (page === 'console') {
+    scene = mountScene($('#view'), templates[id].model, channels, [...values], (i) => details(i))
+    bindStick()
+  }
+  refresh()
+}
+function format(c, v) {
+  if (v == null) return '—'
+  if ('IO'.includes(c.mode)) return v ? '高' : '低'
+  return v + modes[c.mode].unit
+}
+function row(c, i) {
+  const d = !armed || !active() ? 'disabled' : ''
+  const logical = output(c),
+    toggle = c.mode === 'O'
+  return `<div class="ctrl ${logical ? '' : 'monitor'}" style="--color:${palette[i]}">
+    <div class="line"><button class="label" data-act="info:${i}"><i></i><strong>${esc(c.label)}</strong><code>GPIO ${c.pin}</code></button>
+    ${
+      toggle
+        ? `<button role="switch" aria-label="${esc(c.label)}" id="switch${i}" data-act="flip:${i}" ${d}></button>`
+        : logical
+          ? `<div class="step"><button data-act="sub:${i}" aria-label="减小${esc(c.label)}" ${d}>${icon('minus', 16)}</button><button id="val${i}" data-act="number:${i}" ${d}></button><button data-act="add:${i}" aria-label="增大${esc(c.label)}" ${d}>${icon('plus', 16)}</button></div>`
+          : `<b id="val${i}"></b>`
+    }
+    </div>${!toggle && logical ? `<input id="range${i}" data-index="${i}" aria-label="${esc(c.label)}" type="range" min="${c.min}" max="${c.max}" step="1" ${d}>` : ''}
+    ${!sim && logical ? `<div class="ack" id="ack${i}"></div>` : ''}
+    </div>`
+}
+function controls() {
+  const t = templates[id],
+    stick = mode === 'stick' && t.stick,
+    outs = channels.filter(output)
+  return `<div class="topArea">
+   <article class="hero ${full ? 'full' : ''}">
+    <div id="view"></div>
+    <div class="modeltitle"><button data-act="templates">${t.name}${icon('down', 17)}</button>
+      <small>${esc(boardName())} <span>·</span> ${t.flex ? channels.length + ' 路信号' : t.model === 'head' ? '2 轴 + PWM' : 'PWM 50 Hz'}</small>
+    </div>
+    <div class="topright">${round(full ? 'close' : 'expand', full ? '收起' : '展开模型', 'expand')}</div>
+    <div class="origin">${round('cross', '重置视角', 'reset')}</div>
+    <div class="axis"><svg width="48" height="48" viewBox="0 0 48 48"><g stroke-width="1.8" stroke-linecap="round" fill="none"><path d="M19 28V10" stroke="#3875f5"/><path d="M19 28l16 6" stroke="#f26b55"/><path d="M19 28l-12 7" stroke="#1ab996"/></g><circle cx="19" cy="28" r="3" fill="currentColor"/><text x="16" y="8" fill="#3875f5">Y</text><text x="37" y="38" fill="#f26b55">X</text><text x="1" y="43" fill="#1ab996">Z</text></svg></div>
+    ${full && armed ? '<button class="danger popstop" data-act="stop">停止输出</button>' : ''}
+   </article></div>
+   <div class="workArea">
+   ${t.stick ? `<div class="segment"><button data-act="fine" class="${stick ? '' : 'on'}">${icon('tune', 18)}精细调节</button><button data-act="stick" class="${stick ? 'on' : ''}">${icon('stick', 18)}摇杆控制</button></div>` : ''}
+   <article class="controls">${stick ? stickPanel() : ''}${channels.map((c, i) => ((t.flex || output(c)) && (!stick || !t.stick.includes(i)) ? row(c, i) : '')).join('')}</article>
+    ${
+      outs.length
+        ? `<div class="actions"><button data-act="center" ${!armed || !active() ? 'disabled' : ''}>${icon('reset', 17)}${t.flex ? '输出归零' : '关节归中'}</button>
+    <button class="${armed ? 'danger' : 'primary'}" data-act="${armed ? 'stop' : 'arm'}" ${busy || !active() ? 'disabled' : ''}>${icon(armed ? 'stop' : 'play', 16)}${busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
+        : ''
+    }
+    ${!sim ? `<p class="tip">${active() ? '模型显示指令角度，回执为板端设定值。' : '连接已断开，读数已失效。'}</p>` : ''}
+   </div>`
+}
+function stickPanel() {
+  return `<div class="stickPanel"><div class="pad ${armed ? '' : 'disabled'}"><div class="knob"></div></div>
+  <div class="stickInfo">${templates[id].stick.map((i, j) => `<label style="--color:${palette[i]}">${j ? 'Y' : 'X'} · ${esc(channels[i].label)}</label><b id="val${i}"></b>`).join('')}
+  <small id="speed">速度 ${speed}°/s</small><input aria-label="摇杆速度" id="rate" type="range" min="10" max="90" value="${speed}"></div></div>`
+}
+function bindStick() {
+  const pad = $('.pad')
+  if (!pad || !armed) return
+  const move = (e) => {
+    if (joy?.pointer !== e.pointerId) return
+    const b = pad.getBoundingClientRect(),
+      r = b.width * 0.35
+    let x = (e.clientX - b.left - b.width / 2) / r,
+      y = (e.clientY - b.top - b.height / 2) / r
+    const ratio = Math.max(1, Math.hypot(x, y))
+    joy.x = x / ratio
+    joy.y = y / ratio
+    $('.knob').style.transform = 'translate(' + joy.x * r + 'px,' + joy.y * r + 'px)'
+  }
+  pad.onpointerdown = (e) => {
+    if (joy) return
+    joy = { pointer: e.pointerId, values: values.slice(), time: performance.now(), x: 0, y: 0 }
+    pad.setPointerCapture(e.pointerId)
+    move(e)
+  }
+  pad.onpointermove = move
+  pad.onpointerup =
+    pad.onpointercancel =
+    pad.onlostpointercapture =
+      (e) => {
+        if (e.pointerId === joy?.pointer) releaseStick()
+      }
+}
+function releaseStick() {
+  if (joy && $('.knob')) $('.knob').style.transform = ''
+  joy = null
+}
+function setValue(i, v) {
+  const c = channels[i]
+  if (!c || !output(c) || !armed || busy || !active() || !Number.isFinite(v)) return
+  const next = clamp(Math.round(v), c.min, c.max)
+  if (!sim && !session.write(c, next)) return
+  values[i] = next
+  if (sim) actual[i] = next
+  scene?.update(values)
+  refresh()
+}
+function refresh() {
+  channels.forEach((c, i) => {
+    const v = output(c) ? values[i] : actual[i]
+    const val = $('#val' + i),
+      r = $('#range' + i),
+      sw = $('#switch' + i),
+      a = $('#ack' + i)
+    if (val) val.textContent = format(c, v)
+    if (sw) sw.setAttribute('aria-checked', !!v)
+    if (r) {
+      if (r.valueAsNumber !== v) r.value = v
+      r.style.setProperty('--pct', ((v - c.min) / (c.max - c.min)) * 100 + '%')
+    }
+    if (a)
+      a.textContent = busy
+        ? '等待回执'
+        : !active()
+          ? '已失效'
+          : !armed
+            ? '输出锁定'
+            : actual[i] == null
+              ? '未下发'
+              : '板端设定 ' + format(c, translate(c, actual[i]))
+    const reading = $('#reading' + i)
+    if (reading) reading.textContent = format(c, actual[i])
+  })
+  if (page === 'wave') plot()
+}
+function templatesSheet() {
+  sheet(
+    '选择模板',
+    Object.entries(templates)
+      .map(
+        ([k, t]) =>
+          `<button class="choice" data-act="tpl:${k}">${icon(k === 'bench' ? 'map' : 'cube', 26)}<div><strong>${t.name}</strong><small>${t.detail}</small></div>${icon(id === k ? 'check' : 'right', 18)}</button>`,
+      )
+      .join('') + '<p>切换模板会载入本机保存的映射。</p>',
+  )
+}
+function details(i) {
+  const c = channels[i],
+    v = values[i],
+    m = modes[c.mode],
+    raw = translate(c, v)
+  sheet(
+    esc(c.label),
+    `<div class="route"><code>GPIO ${c.pin}</code> ${icon('right', 17)} ${m.protocol} ${icon('right', 17)} ${esc(c.label)}</div>
+    <p>${sim ? '模拟值' : output(c) ? '目标值' : '最近采样'}　<b>${format(c, output(c) ? v : actual[i])}</b></p>
+    ${output(c) ? `<p>映射输出　${format(c, raw)}${c.mode === 'S' ? ' · ' + (1100 + Math.floor((raw * 800) / 180)) + ' μs（名义脉宽）' : ''}</p><p>输出状态　${!active() ? '失效' : !armed ? '锁定' : actual[i] == null ? '未下发' : sim ? '模拟' : format(c, translate(c, actual[i])) + '（板端设定）'}</p>` : ''}
+    ${c.mode === 'S' ? '<p>3D 姿态由指令推算，实际角度需要独立传感器确认。</p>' : ''}
+    <div class="actions"><button data-act="signal:${i}">查看信号</button><button data-act="edit:${i}" class="primary">编辑映射</button></div>`,
+  )
+}
+function mapping() {
+  return `<div class="pageTop"><h1>引脚映射</h1><button data-act="templates">${templates[id].name}${icon('down', 16)}</button></div>
+  <article class="board"><div class="pcb"><div class="chip">${icon('map', 30)}<b>${esc(boardName())}</b><small>${sim ? '模拟板卡' : '设备声明'}</small></div>
+  <div class="pins">${Object.entries(caps)
+    .map(([p, cap]) => {
+      const i = channels.findIndex((c) => c.pin === +p)
+      return `<button style="--color:${palette[i] || 'var(--muted)'}" data-act="${i >= 0 ? 'edit:' + i : 'pin:' + p}"><i></i>IO${p}<span>${i >= 0 ? channels[i].mode : cap}</span></button>`
+    })
+    .join('')}</div></div></article>
+  <h3>通道绑定 <small>${channels.length} / ${Object.keys(caps).length}</small></h3>
+  <article class="list">${channels
+    .map(
+      (
+        c,
+        i,
+      ) => `<button class="choice" data-act="edit:${i}" style="--color:${palette[i]}"><i></i><div><strong>${esc(c.label)}</strong><small>GPIO ${c.pin} · ${modes[c.mode].protocol}${c.reverse ? ' · 反向' : ''}</small></div>
+    <b id="reading${i}"></b>${icon('right', 16)}</button>`,
+    )
+    .join('')}</article>
+  <div class="actions"><button data-act="defaults">${icon('reset', 16)}恢复默认</button><button class="primary" data-act="${templates[id].flex ? 'new' : 'bench'}">${icon('plus', 17)}${templates[id].flex ? '添加通道' : '自定义实验台'}</button></div>
+  <button class="wide" data-act="profile">${icon('copy', 17)}导入或复制方案</button><p>点击通道调整模式、引脚和范围。上方展示可用资源，位置不代表实物排针顺序。</p>`
+}
+function allowEdit() {
+  if (!editable()) {
+    toast('请先停止输出并确认连接')
+    return false
+  }
+  return true
+}
+function edit(i, preferred) {
+  if (!allowEdit()) return
+  const flex = templates[id].flex,
+    old = channels[i],
+    add = !old
+  const available = candidates(channels, caps, i, flex)
+  if (!available.length || i >= 8) return toast('没有可绑定的空闲引脚')
+  const pin = preferred ?? old?.pin ?? available[0],
+    mode = old?.mode ?? caps[pin][0]
+  sheet(
+    add ? '添加通道' : '编辑映射',
+    `<form id="editor">
+    <label>功能名称<input name="label" maxlength="12" required value="${esc(old?.label ?? modes[mode].name)}"></label>
+    <div class="pair"><label>引脚<select name="pin">${available.map((n) => `<option value="${n}" ${pin === n ? 'selected' : ''}>GPIO ${n}${channels.some((c, j) => j !== i && c.pin === n) ? '（互换）' : ''}</option>`).join('')}</select></label>
+    <label>信号模式<select name="mode" ${flex ? '' : 'disabled'}></select></label></div>
+    <div class="pair" id="bounds"><label>下限<input name="min" type="number" required></label><label>上限<input name="max" type="number" required></label></div>
+    <label id="reverse"><input name="reverse" type="checkbox" ${old?.reverse ? 'checked' : ''}>反向输出</label>
+    <div class="actions">${flex && !add && channels.length > 1 ? '<button type="button" class="danger" data-act="delete:' + i + '">删除通道</button>' : ''}<button class="primary" type="submit">保存映射</button></div></form>`,
+  )
+  const f = $('#editor'),
+    e = f.elements
+  function bounds() {
+    const m = e.mode.value,
+      b = old?.mode === m ? old : null
+    e.min.value = b?.min ?? 0
+    e.max.value = b?.max ?? modes[m].max
+    $('#bounds').hidden = !['S', 'P'].includes(m)
+    $('#reverse').hidden = modes[m].read
+    if (!b) e.reverse.checked = false
+    if (add) e.label.value = modes[m].name
+  }
+  function options() {
+    e.mode.innerHTML = [...caps[e.pin.value]]
+      .map((m) => `<option value="${m}" ${mode === m ? 'selected' : ''}>${modes[m].name}</option>`)
+      .join('')
+    bounds()
+  }
+  e.pin.onchange = options
+  e.mode.onchange = bounds
+  options()
+  f.onsubmit = (ev) => {
+    ev.preventDefault()
+    if (!allowEdit()) return
+    const m = e.mode.value,
+      min = e.min.valueAsNumber,
+      max = e.max.valueAsNumber,
+      next = channels.slice()
+    const other = channels.findIndex((c, j) => j !== i && c.pin === +e.pin.value)
+    if (other >= 0) next[other] = { ...channels[other], pin: old.pin }
+    next[i] = {
+      label: e.label.value.trim(),
+      pin: +e.pin.value,
+      mode: m,
+      min,
+      max,
+      reverse: !modes[m].read && e.reverse.checked,
+      start: clamp(old?.mode === m ? old.start : m === 'S' ? 90 : 0, min, max),
+    }
+    storeProject(next)
+  }
+}
+function storeProject(next) {
+  try {
+    init(validate(id, next, caps))
+    save(key(), next)
+    close()
+    render()
+    toast('已保存到本机')
+  } catch (e) {
+    toast(e.message)
+  }
+}
+function scope() {
+  const c = channels[sig]
+  return `<div class="pageTop"><h1>信号监视</h1><button data-act="pause">${icon(frozen ? 'play' : 'pause', 16)}${frozen ? '继续' : '暂停'}</button></div>
+  <article class="scope" style="--color:${palette[sig]}"><div class="line"><strong><i></i>${esc(c.label)}</strong><code>GPIO ${c.pin}</code></div>
+  <div class="digits" id="meter"></div><small>${modes[c.mode].protocol} · ${sim ? '模拟信号' : output(c) ? '板端设定值' : '输入采样'}</small>
+  <canvas id="trace"></canvas><div class="stats" id="stats"></div></article>
+  <h3>选择通道 <small>最近 10 秒</small></h3><article class="list">${channels.map((x, i) => `<button class="choice" style="--color:${palette[i]}" data-act="signal:${i}"><i></i><div>${esc(x.label)}<small>GPIO ${x.pin} · ${output(x) ? '输出' : '输入'}</small></div><b id="reading${i}"></b>${sig === i ? icon('check', 18) : ''}</button>`).join('')}</article>
+  <p>曲线显示最近一次采样或回执，约每 100 ms 记录一次。暂停仅冻结上方曲线。</p>`
+}
+function plot() {
+  const canvas = $('#trace'),
+    c = channels[sig],
+    samples = frozen || history[sig],
+    last = samples.at(-1),
+    time = last?.[0] ?? 0
+  const col = palette[sig],
+    w = canvas.clientWidth,
+    h = canvas.clientHeight,
+    pad = 43
+  const numbers = samples.filter(([t, v]) => v != null && time - t <= 1e4).map(([, v]) => v)
+  $('#meter').textContent = format(c, last?.[1])
+  $('#stats').innerHTML = numbers.length
+    ? ['最小值', '平均值', '最大值']
+        .map(
+          (n, i) =>
+            '<div><small>' +
+            n +
+            '</small><b>' +
+            [
+              Math.min(...numbers),
+              Math.round(numbers.reduce((s, x) => s + x, 0) / numbers.length),
+              Math.max(...numbers),
+            ][i] +
+            '</b></div>',
+        )
+        .join('')
+    : '暂无有效数据'
+  const ctx = canvas.getContext('2d')
+  canvas.width = w * 2
+  canvas.height = h * 2
+  ctx.scale(2, 2)
+  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--muted')
+  ctx.strokeStyle = theme === 'dark' ? '#384353' : '#e2e8f1'
+  ctx.font = '10px monospace'
+  ctx.textAlign = 'right'
+  for (let i = 0; i <= 4; i++) {
+    const y = 10 + ((h - 34) * i) / 4
+    ctx.beginPath()
+    ctx.moveTo(pad, y)
+    ctx.lineTo(w - 4, y)
+    ctx.stroke()
+    if (c.max > 1 || !(i % 4))
+      ctx.fillText(Math.round(c.max - ((c.max - c.min) * i) / 4), pad - 8, y + 3)
+  }
+  for (let i = 0; i <= 5; i++) {
+    const x = pad + ((w - pad - 4) * i) / 5
+    ctx.beginPath()
+    ctx.moveTo(x, 10)
+    ctx.lineTo(x, h - 24)
+    ctx.stroke()
+    ctx.fillText(i * 2 - 10 + 's', x, h - 6)
+  }
+  ctx.beginPath()
+  ctx.strokeStyle = col
+  ctx.lineWidth = 2.1
+  let prev = null
+  for (const [t, v] of samples) {
+    if (time - t > 1e4 || v === null) {
+      prev = null
+      continue
+    }
+    const x = w - 4 - ((time - t) / 1e4) * (w - pad - 4),
+      y = 10 + ((c.max - v) / (c.max - c.min)) * (h - 34)
+    if (prev === null) ctx.moveTo(x, y)
+    else {
+      ctx.lineTo(x, prev)
+      ctx.lineTo(x, y)
+    }
+    prev = y
+  }
+  ctx.stroke()
+}
+function connections() {
+  const connected = !sim && active()
+  return `<div class="pageTop"><h1>设备</h1><small>PinPilot 0.1</small></div>
+  <article class="deviceCard"><div class="choice">${icon(sim ? 'cube' : link, 29)}<div><strong>${esc(boardName())}</strong><small>${sim ? '离线模拟 · 不发送指令' : connected ? (armed ? '输出已启用' : '已连接 · 输出锁定') : '未连接 · 读数失效'}</small></div>${connected ? '<button data-act="disconnect" class="red">断开</button>' : ''}</div>
+  ${
+    !connected
+      ? `<div class="boards">${Object.entries(demos)
+          .map(
+            ([k, b]) =>
+              `<button class="${sim && board === k ? 'on' : ''}" data-act="demo:${k}">${b.name}</button>`,
+          )
+          .join('')}</div>`
+      : ''
+  }</article>
+  ${
+    connected
+      ? `<h3>会话详情</h3><article class="deviceCard"><p>${link === 'wifi' ? 'Wi-Fi · ' + esc(addr) : '蓝牙低功耗'} · ${Object.keys(caps).length} 个引脚</p><button class="primary wide" data-act="console">打开控制台</button></article>`
+      : `
+  <h3>连接开发板</h3>
+  <article class="deviceCard">
+    <div class="segment">${['wifi', 'ble'].map((t) => `<button data-act="link:${t}" class="${t === link ? 'on' : ''}">${icon(t, 18)}${t === 'wifi' ? 'Wi-Fi' : '蓝牙 BLE'}</button>`).join('')}</div>
+    ${link === 'wifi' ? `<label>局域网 IPv4<input id="addr" value="${esc(addr)}" inputmode="decimal" spellcheck="false"></label>` : ''}
+    <label>板端配对码<input id="token" type="password" autocomplete="off" maxlength="16" placeholder="8–16 位字母或数字"></label>
+    <button data-act="${busy ? 'cancel' : link === 'wifi' ? 'connect' : 'scan'}" class="primary wide">${busy ? '取消连接' : link === 'wifi' ? '连接开发板' : scanning ? '扫描中…' : '扫描附近设备'}</button>
+    <div id="found"></div>
+    <p class="hint">${host ? '仅限可信的隔离环境，需运行 PinPilot 固件。配对码在链路上明文传输。' : '离线预览支持全部模拟操作。连接开发板请使用 Android 应用。'}</p>
+  </article>`
+  }
+  ${message ? '<p class="error">' + esc(message) + '</p>' : ''}
+  <h3>界面风格</h3>
+  <article class="list">${[
+    ['light', '轻盈模式', '明亮界面与柔和动效'],
+    ['dark', '工业模式', '深色面板、刻度与高对比读数'],
+  ]
+    .map(
+      ([k, n, desc]) =>
+        `<button class="choice" data-act="style:${k}">${icon(k === 'light' ? 'sun' : 'moon')}<div>${n}<small>${desc}</small></div>${theme === k ? icon('check') : ''}</button>`,
+    )
+    .join('')}</article>`
+}
+function endLink(reason) {
+  ++attempt
+  clearTimeout(connectingTimer)
+  scanning = false
+  busy = false
+  armed = false
+  token = ''
+  session = null
+  actual.fill(null)
+  frozen = null
+  host?.disconnect()
+  message = reason
+  close()
+  render()
+  toast(reason)
+}
+function demo(k) {
+  if (!Object.hasOwn(demos, k)) return
+  ++attempt
+  clearTimeout(connectingTimer)
+  host?.disconnect()
+  session = null
+  sim = true
+  armed = true
+  busy = false
+  token = ''
+  scanning = false
+  message = ''
+  board = k
+  caps = demos[k].caps
+  save('board', k)
+  init()
+  go('console')
+}
+function checkCode() {
+  if (!host) {
+    toast('请在 Android 应用内连接')
+    return false
+  }
+  token = $('#token').value
+  if (!/^[A-Za-z0-9]{8,16}$/.test(token)) {
+    toast('请填写 8–16 位配对码')
+    return false
+  }
+  return true
+}
+function connect(mac) {
+  if (!checkCode() || busy) return
+  if (!mac) addr = $('#addr').value.trim()
+  const seq = ++attempt
+  scanning = false
+  sim = false
+  armed = false
+  busy = true
+  actual.fill(null)
+  history = channels.map(() => [])
+  frozen = null
+  message = '正在连接并读取引脚能力…'
+  session = new Session((frame) => host.send(seq, frame), {
+    ready(name, available) {
+      clearTimeout(connectingTimer)
+      busy = false
+      board = name
+      caps = available
+      message = ''
+      if (link === 'wifi') save('ip', addr)
+      try {
+        init()
+      } catch {
+        id = 'bench'
+        init()
+      }
+      close()
+      go('console')
+      toast('板卡已连接，输出已锁定')
+    },
+    armed(v) {
+      armed = v
+      busy = false
+      if (!v)
+        channels.forEach((c, i) => {
+          if (output(c)) actual[i] = null
+        })
+      render()
+      toast(v ? '已启用，调节后才会下发' : '板端已确认停止')
+    },
+    sample(c, v) {
+      const i = channels.indexOf(c)
+      if (i < 0) return
+      actual[i] = v
+      if (!output(c)) {
+        values[i] = v
+        if (id === 'bench') scene?.update(values)
+      }
+      refresh()
+    },
+    error: endLink,
+  })
+  render()
+  connectingTimer = setTimeout(() => {
+    if (seq === attempt) endLink('连接超时')
+  }, 14000)
+  if (mac) host.ble(seq, mac)
+  else host.wifi(seq, addr)
+}
+window.pinEvent = (seq, kind, payload) => {
+  if (seq !== attempt) return
+  if (kind === 'found') {
+    if (!scanning || devices.includes(payload) || !$('#found')) return
+    devices.push(payload)
+    $('#found').innerHTML = devices
+      .map(
+        (m, i) =>
+          `<button class="choice" data-act="ble:${i}">${icon('ble')}<div>PinPilot<small>${esc(m)}</small></div>${icon('right', 17)}</button>`,
+      )
+      .join('')
+  } else if (kind === 'scanEnd' || (scanning && kind === 'error')) {
+    scanning = false
+    const btn = $('[data-act="scan"]')
+    if (btn) btn.textContent = '重新扫描'
+    if (kind === 'error' || !devices.length) toast(payload || '未发现 PinPilot 设备')
+  } else if (kind === 'open') {
+    try {
+      session?.start(token)
+      token = ''
+    } catch (e) {
+      endLink(e.message)
+    }
+  } else if (kind === 'frame') session?.receive(payload)
+  else if (kind === 'error') endLink(payload)
+}
+function stop() {
+  releaseStick()
+  full = false
+  close()
+  if (!sim) {
+    if (!session || busy) return
+    busy = true
+    session.stop()
+  } else {
+    armed = false
+    channels.forEach((c, i) => {
+      if (output(c)) actual[i] = null
+    })
+    toast('模拟输出已停止')
+  }
+  render()
+}
+function switchTemplate(next) {
+  if (!allowEdit()) return
+  const prev = id
+  try {
+    id = next
+    init()
+    if (sim) save('template', id)
+    go('console')
+  } catch (e) {
+    id = prev
+    toast(e.message)
+  }
+}
+function action(cmd) {
+  if (cmd !== 'dismiss') $('#notice').classList.remove('show')
+  const [a, arg] = cmd.split(':'),
+    i = +arg,
+    c = channels[i]
+  if (Object.hasOwn(tabs, a)) {
+    go(a)
+    return
+  }
+  switch (a) {
+    case 'theme':
+    case 'style':
+      theme = arg || (theme === 'dark' ? 'light' : 'dark')
+      save('theme', theme)
+      render()
+      break
+    case 'close':
+    case 'dismiss':
+      close()
+      break
+    case 'templates':
+      templatesSheet()
+      break
+    case 'tpl':
+      switchTemplate(arg)
+      break
+    case 'expand':
+      full = !full
+      render()
+      break
+    case 'reset':
+      scene?.reset()
+      break
+    case 'fine':
+    case 'stick':
+      mode = a
+      render()
+      break
+    case 'info':
+      details(i)
+      break
+    case 'flip':
+      setValue(i, 1 - values[i])
+      break
+    case 'sub':
+    case 'add':
+      setValue(i, values[i] + (a === 'add' ? 1 : -1))
+      break
+    case 'number': {
+      sheet(
+        esc(c.label),
+        `<form id="numeric"><label>目标值（${c.min} – ${c.max}${modes[c.mode].unit}）<input type="number" required step="1" min="${c.min}" max="${c.max}" value="${values[i]}"></label><button class="wide primary">确定</button></form>`,
+      )
+      const input = $('#numeric input')
+      input.focus()
+      input.select()
+      $('#numeric').onsubmit = (e) => {
+        e.preventDefault()
+        setValue(i, input.valueAsNumber)
+        close()
+      }
+      break
+    }
+    case 'center':
+      channels.forEach((ch, j) => {
+        if (output(ch) && (id === 'bench' || ch.mode === 'S'))
+          setValue(j, id === 'bench' ? ch.start : 90)
+      })
+      break
+    case 'stop':
+      stop()
+      break
+    case 'arm':
+      if (sim) {
+        armed = true
+        actual = values.slice()
+        render()
+      } else
+        sheet(
+          '启用硬件输出',
+          '<p>确认板卡、接线、供电和行程限制后继续。调节会立即发送指令，停止输出会撤销驱动力。请先支撑机构。</p><button class="primary wide" data-act="confirm">确认启用</button>',
+        )
+      break
+    case 'confirm':
+      close()
+      busy = true
+      session?.arm()
+      render()
+      break
+    case 'edit':
+      edit(i)
+      break
+    case 'pin':
+      if (templates[id].flex) edit(channels.length, i)
+      else toast('点击已绑定的通道可换到 GPIO ' + i)
+      break
+    case 'new':
+      edit(channels.length)
+      break
+    case 'bench':
+      switchTemplate('bench')
+      break
+    case 'delete':
+      if (allowEdit()) storeProject(channels.filter((_, j) => i !== j))
+      break
+    case 'profile':
+      sheet(
+        '通道方案',
+        `<p>仅包含板卡型号、模板和引脚配置。粘贴同型号、同模板的方案，可替换本机映射。</p>
+      <textarea id="profile" maxlength="8192" spellcheck="false" aria-label="通道方案 JSON"></textarea>
+      <div class="actions"><button data-act="copy">复制方案</button><button data-act="import" class="primary">校验并导入</button></div>`,
+      )
+      $('#profile').value = JSON.stringify({ version: 1, board, template: id, channels }, null, 2)
+      break
+    case 'copy':
+      $('#profile').select()
+      toast(document.execCommand('copy') ? '已复制' : '长按选区复制')
+      break
+    case 'import':
+      if (!allowEdit()) return
+      try {
+        storeProject(importProject($('#profile').value, board, id, caps))
+      } catch (e) {
+        toast(e.message)
+      }
+      break
+    case 'defaults':
+      if (allowEdit())
+        sheet(
+          '恢复默认映射',
+          '<p>这会替换当前板卡在此模板下的本机配置。</p><button class="primary wide" data-act="restore">恢复默认</button>',
+        )
+      break
+    case 'restore':
+      if (allowEdit()) storeProject(project(id, caps))
+      break
+    case 'signal':
+      sig = i
+      frozen = null
+      go('wave')
+      break
+    case 'pause':
+      frozen = frozen ? null : history[sig].slice()
+      render()
+      break
+    case 'link':
+      if (!busy) {
+        cancelScan()
+        link = arg
+        message = ''
+        render()
+      }
+      break
+    case 'scan':
+      if (!host) return toast('请在 Android 应用内扫描')
+      if (!scanning) {
+        devices = []
+        scanning = true
+        $('#found').replaceChildren()
+        $('[data-act="scan"]').textContent = '扫描中…'
+        host.scan(++attempt)
+      }
+      break
+    case 'ble':
+      connect(devices[i])
+      break
+    case 'connect':
+      connect()
+      break
+    case 'cancel':
+    case 'disconnect':
+      endLink('已断开连接')
+      break
+    case 'demo':
+      demo(arg)
+      break
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-act],.shade')
+  if (!b || b.disabled) return
+  host?.tap()
+  action(b.dataset.act)
+})
+document.addEventListener('input', (e) => {
+  const t = e.target
+  if (t.hasAttribute('data-index')) setValue(+t.dataset.index, t.valueAsNumber)
+  if (t.id === 'rate') {
+    speed = +t.value
+    $('#speed').textContent = '速度 ' + speed + '°/s'
+  }
+  if (t.id === 'addr') addr = t.value
+})
+window.pinBack = () => {
+  if ($('#overlay').childElementCount) close()
+  else if (full) action('expand')
+  else if (page !== 'console') go('console')
+  else return false
+  return true
+}
+window.pinPause = () => {
+  releaseStick()
+  if (!sim && session) endLink('已转入后台，连接已关闭')
+  if (scanning) {
+    cancelScan()
+    if (page === 'device') render()
+  }
+}
+window.addEventListener('blur', releaseStick)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseStick()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') window.pinBack()
+})
+init()
+render()
+let lastSample = 0
+setInterval(() => {
+  const now = performance.now()
+  if (joy) {
+    const d = stickDelta(joy.x, joy.y, speed, Math.min((now - joy.time) / 1000, 0.075))
+    joy.time = now
+    templates[id].stick.forEach((i, j) => {
+      const c = channels[i]
+      joy.values[i] = clamp(joy.values[i] + d[j], c.min, c.max)
+      if (Math.round(joy.values[i]) !== values[i]) setValue(i, joy.values[i])
+    })
+  }
+  session?.tick()
+  if (now - lastSample >= 96) {
+    lastSample = now
+    if (sim) simulate(now)
+    else record(now)
+    if (id === 'bench' && sim && channels.some((c) => !output(c))) scene?.update(values)
+    if (page !== 'console' || id === 'bench') refresh()
+  }
+}, 25)

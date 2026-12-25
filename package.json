@@ -1,0 +1,19 @@
+{
+  "name": "pinpilot",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/bundle.mjs",
+    "apk": "npm run build && bash android/build.sh",
+    "test": "node --test tests/*.test.js && python3 -m unittest discover -s tests",
+    "smoke": "npm run build && node tests/ui.mjs"
+  },
+  "dependencies": {
+    "three": "0.178.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "playwright-core": "1.53.2"
+  }
+}
