@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "board": "S3",
+  "template": "sense",
+  "channels": [
+    {"label": "水平角", "mode": "A", "start": 0, "min": 0, "max": 65535, "reverse": false, "pin": 1, "scale": [8000,56000]},
+    {"label": "俯仰角", "mode": "A", "start": 0, "min": 0, "max": 65535, "reverse": false, "pin": 2, "scale": [56000,8000]}
+  ]
+}

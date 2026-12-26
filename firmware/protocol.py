@@ -12,7 +12,8 @@ def alnum(text):
 def validate_settings(name, caps, code, limits, enable):
     if not isinstance(code, str) or not (8 <= len(code) <= 16 and alnum(code)):
         raise ValueError("Set an 8-16 character device code")
-    if not isinstance(name, str) or not (1 <= len(name) <= 9 and name == name.upper() and alnum(name)):
+    if (not isinstance(name, str) or not 1 <= len(name) <= 9
+            or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in name)):
         raise ValueError("Invalid board ID")
     if not isinstance(caps, dict) or not 1 <= len(caps) <= 24:
         raise ValueError("Invalid capability count")

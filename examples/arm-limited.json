@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "board": "C3",
+  "template": "arm",
+  "channels": [
+    {"label": "底座旋转", "mode": "S", "start": 90, "min": 60, "max": 120, "reverse": false, "pin": 3},
+    {"label": "肩部俯仰", "mode": "S", "start": 108, "min": 45, "max": 135, "reverse": true, "pin": 4},
+    {"label": "肘部弯曲", "mode": "S", "start": 68, "min": 40, "max": 145, "reverse": false, "pin": 5},
+    {"label": "电位器", "mode": "A", "start": 0, "min": 0, "max": 65535, "reverse": false, "pin": 0},
+    {"label": "限位开关", "mode": "I", "start": 0, "min": 0, "max": 1, "reverse": false, "pin": 1}
+  ]
+}

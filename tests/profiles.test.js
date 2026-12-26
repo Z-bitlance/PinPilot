@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { project, demos, decodeProfile } from '../src/core.js'
 import { propose, namedCopy, readLibrary, pinSettings } from '../src/profiles.js'
@@ -68,4 +69,19 @@ test('generated board settings use physical bounds and never interpolate arbitra
   )
   const sensors = { ...arm, template: 'sense', channels: project('sense', demos.C3.caps) }
   assert.equal(pinSettings(sensors), 'PINS = {0: "A", 1: "A"}\nOUTPUT_LIMITS = {}')
+})
+test('example projects load on the named board and transfer to all simulated boards', () => {
+  for (const example of ['arm-limited', 'sensor-reversed', 'bench-mixed']) {
+    const json = readFileSync(new URL('../examples/' + example + '.json', import.meta.url), 'utf8')
+    const { board, channels } = decodeProfile(json)
+    assert.equal(propose(json, demos[board].caps).moved, 0)
+    for (const target of Object.values(demos)) {
+      const plan = propose(json, target.caps)
+      assert.equal(plan.channels.length, channels.length)
+      assert.deepEqual(
+        plan.channels.map(({ pin, ...rest }) => rest),
+        channels.map(({ pin, ...rest }) => rest),
+      )
+    }
+  }
 })

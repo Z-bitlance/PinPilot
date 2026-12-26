@@ -1,12 +1,14 @@
 """Android Emulator only. Exposes a PinPilot GATT peer in the local Netsim controller."""
+import argparse
 import asyncio
+from pathlib import Path
 import time
 import uuid
 from bumble.device import Device
 from bumble.hci import Address
 from bumble.gatt import Characteristic, CharacteristicValue, Service
 from bumble.transport import open_transport
-from loopback import Endpoint, VirtualIO
+from loopback import CODE, DEFAULT, Endpoint, VirtualIO, selected_board
 
 ADDRESS = "C0:DE:00:02:00:01"
 
@@ -15,11 +17,11 @@ def service_id(n):
     return "95ec200%d-5a67-4b62-8ae1-c04d9ebd803a" % n
 
 
-async def main():
+async def main(board):
     async with await open_transport("android-netsim") as transport:
         device = Device.with_hci("PinPilot", Address(ADDRESS), transport.source, transport.sink)
-        ep = Endpoint("C3", {0: "AI", 1: "IA", 3: "SPO", 4: "SPO", 5: "SPO"},
-                      "TestOnly", VirtualIO(), {(3, "S"): (60, 120)})
+        name, pins, limits = board
+        ep = Endpoint(name, pins, CODE, VirtualIO(), limits)
         owner = None
         last = 0
         tx = Characteristic(service_id(2), Characteristic.Properties.NOTIFY,
@@ -79,7 +81,11 @@ async def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--profile", type=Path, help="mirror pins and limits from a PinPilot JSON file")
+    args = parser.parse_args()
+    default = (DEFAULT[0], DEFAULT[1], {(3, "S"): (60, 120)})
     try:
-        asyncio.run(main())
+        asyncio.run(main(selected_board(parser, args.profile, default)))
     except KeyboardInterrupt:
         pass
