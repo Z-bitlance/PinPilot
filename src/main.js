@@ -81,6 +81,7 @@ let sim = true,
   message = '',
   normalClose = false,
   enablingRequested = false,
+  stopUnknown = false,
   attempt = 0,
   devices = [],
   scanning = false
@@ -218,7 +219,9 @@ function render() {
       : !active()
         ? session?.phase === 'connecting'
           ? '连接中'
-          : '已断开'
+          : stopUnknown
+            ? '停止未确认'
+            : '已断开'
         : link === 'tls'
           ? 'Wi-Fi TLS'
           : link === 'wifi'
@@ -227,7 +230,7 @@ function render() {
   const live = !sim && active()
   $('#root').innerHTML = `
     <header><div class="brand">${logo}PinPilot</div>
-      <button class="status ${live ? 'live' : ''}" data-act="device"><i></i>${state}${icon('down', 15)}</button>
+      <button class="status ${live ? 'live' : stopUnknown && !busy ? 'danger' : ''}" data-act="device"><i></i>${state}${icon('down', 15)}</button>
       ${round(theme === 'dark' ? 'sun' : 'moon', theme === 'dark' ? '切换到轻盈模式' : '切换到工业模式', 'theme')}
     </header>
     <main class="${page}">${{ console: controls, wave: () => scope(trace), map: mapping, device: connections }[page]()}</main>
@@ -300,12 +303,18 @@ function controls() {
         : ''
     }
     ${conflicted() ? '<button class="caution" data-act="map">板端与本机范围冲突，点击检查引脚映射</button>' : ''}
-    ${t.sense ? '<button data-act="dual" class="sensorAction">' + icon('wave', 18) + '双通道对照</button><p class="tip">模型按两路 ADC 的标定值推算姿态。当前模板只采集输入，无输出指令。</p>' : !sim ? `<p class="tip">${!active() ? '连接已断开，读数已失效。' : t.flex ? '显示输入采样与板端设定，未下发的输出保持暗色。' : '模型显示映射后的指令角度，回执为板端设定值。'}</p>` : ''}
+    ${t.sense ? '<button data-act="dual" class="sensorAction">' + icon('wave', 18) + '双通道对照</button><p class="tip">模型按两路 ADC 的标定值推算姿态。当前模板只采集输入，无输出指令。</p>' : !sim ? `<p class="tip">${!active() ? (stopUnknown ? '连接已断开，未收到停止回执，请核对设备状态。' : '连接已断开，读数已失效。') : t.flex ? '显示输入采样与板端设定，未下发的输出保持暗色。' : '模型显示映射后的指令角度，回执为板端设定值。'}</p>` : ''}
    </div>`
 }
 function stickPanel() {
   return `<div class="stickPanel"><div class="pad axis-${tuning.axis} ${armed ? '' : 'disabled'}"><div class="knob"></div></div>
-  <div class="stickInfo">${templates[id].stick.map((i, j) => `<label style="--color:${palette[i]}">${j ? 'Y' : 'X'} · ${esc(channels[i].label)}</label><b id="val${i}"></b>`).join('')}
+  <div class="stickInfo">${templates[id].stick
+    .map((i, j) => {
+      const name = (j ? 'Y' : 'X') + ' · ' + esc(channels[i].label)
+      if (sim) return `<label style="--color:${palette[i]}">${name}</label><b id="val${i}"></b>`
+      return `<button class="stickReport" style="--color:${palette[i]}" data-act="info:${i}"><span>${name}</span><b id="val${i}"></b><small id="ack${i}"></small></button>`
+    })
+    .join('')}
   <small id="speed">速度 ${tuning.speed}°/s</small><input aria-label="摇杆速度" id="rate" type="range" min="10" max="90" value="${tuning.speed}">
   ${tuningButton(tuning)}</div></div>`
 }
@@ -680,8 +689,10 @@ window.pinFile = (kind, value) => {
 }
 function endLink(reason, expected = false) {
   normalClose = expected
-  if (!sim && (armed || enablingRequested || session?.phase === 'stopping'))
+  if (!sim && (armed || enablingRequested || session?.phase === 'stopping')) {
+    stopUnknown = true
     reason += '。未确认停止，请核对设备'
+  }
   enablingRequested = false
   ++attempt
   if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
@@ -703,6 +714,7 @@ function endLink(reason, expected = false) {
 }
 function demo(k) {
   if (!Object.hasOwn(demos, k)) return
+  stopUnknown = false
   enablingRequested = false
   ++attempt
   if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
@@ -755,6 +767,7 @@ function connect(mac) {
   message = '正在连接并读取引脚能力…'
   session = new Session((frame) => host.send(seq, frame), {
     ready(name, available) {
+      stopUnknown = false
       clearTimeout(connectingTimer)
       busy = false
       board = name

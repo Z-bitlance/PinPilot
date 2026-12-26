@@ -1620,3 +1620,25 @@ nav .navStop {
   font-weight: 700;
   font-size: 11px;
 }
+.stickInfo button.stickReport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  min-height: 46px;
+}
+.stickReport + .stickReport {
+  margin-top: 5px;
+}
+.stickReport span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color);
+}
+.stickReport small {
+  font-size: 11px;
+  margin: 0;
+  white-space: normal;
+}
