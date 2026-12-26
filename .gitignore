@@ -11,3 +11,10 @@ pinpilot_config.py
 .env.*
 .DS_Store
 local.properties
+.private/
+*.key
+*.pem
+*.crt
+*.cer
+*.der
+*.p12

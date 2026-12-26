@@ -58,15 +58,26 @@ def tcp(ep):
     while not wlan.isconnected():
         time.sleep_ms(300)
     ip = wlan.ifconfig()[0]
-    print("PinPilot TCP", ip, 8765)
+    context = None
+    if config.LINK == "tls":
+        import ssl
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain("board.der", "board-key.der")
+    port = 8766 if context is not None else 8765
+    print("PinPilot", config.LINK, ip, port)
     listener = socket.socket()
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind((ip, 8765))
+    listener.bind((ip, port))
     listener.listen(1)
     while True:
         conn, _ = listener.accept()
         try:
+            if context is not None:
+                conn.settimeout(5)
+                conn = context.wrap_socket(conn, server_side=True)
             serve(conn, ep)
+        except OSError:
+            ep.close()
         finally:
             conn.close()
 
@@ -156,7 +167,7 @@ def run():
         guard = lambda: contact.value() == enable[1]
     ep = Endpoint(config.BOARD, config.PINS, config.CODE, Hardware(), limits, guard)
     try:
-        {"wifi": tcp, "ble": ble}[config.LINK](ep)
+        {"wifi": tcp, "tls": tcp, "ble": ble}[config.LINK](ep)
     finally:
         ep.close()
 

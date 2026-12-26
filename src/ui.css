@@ -997,7 +997,8 @@ section .actions button:not(.primary, .danger) {
   box-shadow: 0 0 0 5px var(--bg);
 }
 .hardware #notice {
-  bottom: calc(var(--tab) + 66px);
+  bottom: auto;
+  top: 10px;
 }
 @media (max-width: 759px) {
   .hardware .hero:not(.full) {
@@ -1067,4 +1068,71 @@ section .actions button:not(.primary, .danger) {
   top: -20px;
   background: var(--paper);
   z-index: 2;
+}
+.deviceCard .links {
+  gap: 2px;
+  height: 43px;
+  padding: 3px;
+}
+.links button {
+  gap: 3px;
+  font-size: clamp(11px, 3vw, 13px);
+  white-space: nowrap;
+}
+.certLine,
+.recentSession {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 13px;
+}
+.certLine small {
+  margin-top: 3px;
+}
+.textBtn {
+  background: var(--soft);
+  color: var(--blue);
+  padding: 9px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.caution {
+  color: #98611a;
+  background: #fff3db;
+  border-radius: 12px;
+  padding: 10px 13px;
+  font-size: 12px;
+}
+[data-theme='dark'] .caution {
+  background: #392b1b;
+  color: #ffcb8a;
+}
+.sessionMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--faint);
+  margin-top: 14px;
+  gap: 16px 6px;
+  text-align: center;
+  padding: 18px 6px;
+  border-radius: 14px;
+}
+.sessionMetrics small {
+  font-size: 11px;
+}
+.sessionMetrics b {
+  display: block;
+  margin-top: 4px;
+  font-size: 17px;
+}
+.fingerprint {
+  font: 14px/1.6 monospace;
+  overflow-wrap: anywhere;
+  background: var(--faint);
+  border-radius: 12px;
+  padding: 12px;
+  margin: 8px 0 18px;
+  user-select: text;
 }

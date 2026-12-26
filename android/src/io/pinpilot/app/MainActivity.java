@@ -3,15 +3,16 @@ package io.pinpilot.app;
 import android.Manifest;
 import android.app.Activity;
 import android.content.pm.PackageManager;
+import android.content.Intent;
 import android.os.*;
 import android.view.*;
 import android.webkit.*;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private WebView web;
+    private LocalFiles files;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Transport current;
     private int generation;
@@ -23,6 +24,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
+        files = new LocalFiles(this, this::fileResult);
         web = new WebView(this);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -45,9 +47,21 @@ public final class MainActivity extends Activity {
         } catch(IOException e) { throw new IllegalStateException(e); }
     }
 
+    private void fileResult(String kind, String value) {
+        if (web != null) web.evaluateJavascript("window.pinFile?.(" +
+                JSONObject.quote(kind) + "," + JSONObject.quote(value) + ")", null);
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        files.receive(request, result, data);
+    }
     private void event(int seq,String kind,String value) {
         ui.post(() -> {
             if (seq != generation || web == null) return;
+            if ("scanEnd".equals(kind) || "error".equals(kind)) {
+                if (current != null) current.close();
+                current = null;
+            }
             web.evaluateJavascript("window.pinEvent?.("+seq+","+JSONObject.quote(kind)+","+JSONObject.quote(value)+")",null);
         });
     }
@@ -102,11 +116,30 @@ public final class MainActivity extends Activity {
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
             });
         }
-        @JavascriptInterface public void wifi(int seq,String ip) {
+        @JavascriptInterface public String certificate() { return files.fingerprint(); }
+        @JavascriptInterface public void removeCertificate() {
+            ui.post(() -> {
+                if (foreground && current == null) {
+                    files.removeCert();
+                    fileResult("cert", "");
+                }
+            });
+        }
+        @JavascriptInterface public void document(String kind, String content) {
+            ui.post(() -> {
+                if (foreground && current == null) files.open(kind, content);
+                else fileResult("error", "请先断开设备连接");
+            });
+        }
+        @JavascriptInterface public void wifi(int seq,String ip,boolean tls) {
             ui.post(() -> {
                 if(!foreground)return;
                 Events e = begin(seq);
-                current = new TcpLink(ip,e);
+                if (tls && files.pem().isEmpty()) {
+                    e.post("error", "请先导入板卡证书");
+                    return;
+                }
+                current = new TcpLink(ip, tls ? files.pem() : null, e);
             });
         }
         @JavascriptInterface public void scan(int seq) {
@@ -146,7 +179,7 @@ public final class MainActivity extends Activity {
         super.onPause();
     }
     @Override protected void onDestroy(){
-        disconnect();web.destroy();web=null;
+        files.close();disconnect();web.destroy();web=null;
         super.onDestroy();
     }
 }

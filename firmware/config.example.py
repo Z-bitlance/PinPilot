@@ -2,7 +2,7 @@
 # Replace the blank code with a unique 8-16 character alphanumeric value.
 BOARD = "C3"
 CODE = ""
-LINK = "wifi"  # or "ble"
+LINK = "tls"  # Requires board.der and board-key.der. Lab alternatives: "wifi", "ble"
 SSID = ""
 PASSWORD = ""
 # Example only. List only verified free pins. Start with inputs only.

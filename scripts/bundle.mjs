@@ -1,8 +1,10 @@
 import { build } from 'esbuild'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 await mkdir('build/www', { recursive: true })
+const { version } = JSON.parse(await readFile('package.json', 'utf8'))
 const js = (
   await build({
+    define: { __VERSION__: JSON.stringify(version) },
     entryPoints: ['src/main.js'],
     bundle: true,
     write: false,

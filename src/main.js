@@ -17,11 +17,8 @@ import { icon, logo } from './icons.js'
 import { mountScene } from './scene.js'
 
 const $ = (s) => document.querySelector(s)
-const esc = (s) =>
-  String(s).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  )
+import { esc } from './view.js'
+import { connectionPage, updateMetrics, privateIPv4, linkNames } from './device.js'
 const round = (name, label, act = name) =>
   `<button class="round" data-act="${act}" title="${label}" aria-label="${label}">${icon(name, 19)}</button>`
 const noise = () => Math.random() - 0.5
@@ -62,7 +59,9 @@ let sim = true,
   busy = false,
   session,
   token = '',
-  link = 'wifi',
+  link = 'tls',
+  cert = host?.certificate?.() || '',
+  lastMetrics = null,
   addr = load('ip') || '192.168.4.1',
   message = '',
   attempt = 0,
@@ -74,7 +73,10 @@ let notice,
 const active = () => sim || session?.phase === 'locked' || session?.phase === 'armed'
 const editable = () => sim || (!armed && !busy && session?.phase === 'locked')
 const boardName = () => demos[board]?.name || board
-const key = () => [sim ? 'demo' : 'board', board, id, JSON.stringify(caps)].join('.')
+const key = () =>
+  [sim ? 'demo' : link === 'tls' ? 'board-' + cert : 'board', board, id, JSON.stringify(caps)].join(
+    '.',
+  )
 const output = (c) => !modes[c.mode].read
 const enabling = () => !sim && !armed && busy && session?.phase === 'locked'
 const stopButton = () =>
@@ -187,9 +189,11 @@ function render() {
         ? session?.phase === 'connecting'
           ? '连接中'
           : '已断开'
-        : link === 'wifi'
-          ? 'Wi-Fi'
-          : '蓝牙'
+        : link === 'tls'
+          ? 'Wi-Fi TLS'
+          : link === 'wifi'
+            ? 'Wi-Fi'
+            : '蓝牙'
   const live = !sim && active()
   $('#root').innerHTML = `
     <header><div class="brand">${logo}PinPilot</div>
@@ -335,6 +339,7 @@ function refresh() {
     const reading = $('#reading' + i)
     if (reading) reading.textContent = format(c, actual[i])
   })
+  if (page === 'device' && !sim && session?.last != null) updateMetrics(session)
   if (page === 'wave') plot()
 }
 function templatesSheet() {
@@ -546,49 +551,50 @@ function plot() {
   ctx.stroke()
 }
 function connections() {
-  const connected = !sim && active()
-  return `<div class="pageTop"><h1>设备</h1><small>PinPilot 0.1</small></div>
-  <article class="deviceCard"><div class="choice">${icon(sim ? 'cube' : link, 29)}<div><strong>${esc(boardName())}</strong><small>${sim ? '离线模拟 · 不发送指令' : connected ? (armed ? '输出已启用' : '已连接 · 输出锁定') : '未连接 · 读数失效'}</small></div>${connected ? '<button data-act="disconnect" class="red">断开</button>' : ''}</div>
-  ${
-    !connected
-      ? `<div class="boards">${Object.entries(demos)
-          .map(
-            ([k, b]) =>
-              `<button class="${sim && board === k ? 'on' : ''}" data-act="demo:${k}">${b.name}</button>`,
-          )
-          .join('')}</div>`
-      : ''
-  }</article>
-  ${
-    connected
-      ? `<h3>会话详情</h3><article class="deviceCard"><p>${link === 'wifi' ? 'Wi-Fi · ' + esc(addr) : '蓝牙低功耗'} · ${Object.keys(caps).length} 个引脚</p><button class="primary wide" data-act="console">打开控制台</button></article>`
-      : `
-  <h3>连接开发板</h3>
-  <article class="deviceCard">
-    <div class="segment">${['wifi', 'ble'].map((t) => `<button data-act="link:${t}" class="${t === link ? 'on' : ''}">${icon(t, 18)}${t === 'wifi' ? 'Wi-Fi' : '蓝牙 BLE'}</button>`).join('')}</div>
-    ${link === 'wifi' ? `<label>局域网 IPv4<input id="addr" value="${esc(addr)}" inputmode="decimal" spellcheck="false"></label>` : ''}
-    <label>板端配对码<input id="token" type="password" autocomplete="off" maxlength="16" placeholder="8–16 位字母或数字"></label>
-    <button data-act="${busy ? 'cancel' : link === 'wifi' ? 'connect' : 'scan'}" class="primary wide">${busy ? '取消连接' : link === 'wifi' ? '连接开发板' : scanning ? '扫描中…' : '扫描附近设备'}</button>
-    <div id="found"></div>
-    <p class="hint">${host ? '仅限可信的隔离环境，需运行 PinPilot 固件。配对码在链路上明文传输。' : '离线预览支持全部模拟操作。连接开发板请使用 Android 应用。'}</p>
-  </article>`
-  }
-  ${message ? '<p class="error">' + esc(message) + '</p>' : ''}
-  <h3>界面风格</h3>
-  <article class="list">${[
-    ['light', '轻盈模式', '明亮界面与柔和动效'],
-    ['dark', '工业模式', '深色面板、刻度与高对比读数'],
-  ]
-    .map(
-      ([k, n, desc]) =>
-        `<button class="choice" data-act="style:${k}">${icon(k === 'light' ? 'sun' : 'moon')}<div>${n}<small>${desc}</small></div>${theme === k ? icon('check') : ''}</button>`,
-    )
-    .join('')}</article>`
+  return connectionPage({
+    sim,
+    connected: !sim && !!session && ['locked', 'armed', 'stopping'].includes(session.phase),
+    board,
+    caps,
+    link,
+    armed,
+    busy,
+    addr,
+    cert,
+    theme,
+    host,
+    scanning,
+    message,
+    metrics: lastMetrics,
+  })
+}
+function showCertificate() {
+  if (!host) return toast('请在 Android 应用内导入板卡证书')
+  if (session || busy) return
+  sheet(
+    '板卡证书',
+    `<p>仅导入为该板卡生成的公开证书 pinpilot-public.pem。请用独立的可信途径核对指纹。</p>
+  ${cert ? `<small>SHA-256</small><div class="fingerprint">${esc(cert)}</div>` : ''}
+  <div class="actions">${cert ? '<button class="danger" data-act="forgetCert">移除证书</button>' : ''}
+  <button class="primary" data-act="pickCert">${cert ? '更换证书' : '选择公钥证书'}</button></div>`,
+  )
+}
+window.pinFile = (kind, value) => {
+  if (kind === 'cert') {
+    cert = value
+    link = 'tls'
+    message = ''
+    render()
+    if (cert) showCertificate()
+    else toast('已移除证书')
+  } else if (kind === 'error') toast(value)
+  else if (kind === 'saved') toast('文件已保存')
 }
 function endLink(reason) {
   if (!sim && (armed || enabling() || session?.phase === 'stopping'))
     reason += '。未确认停止，请核对设备'
   ++attempt
+  if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
   session?.close()
   disconnectAfterStop = false
   clearTimeout(connectingTimer)
@@ -608,6 +614,7 @@ function endLink(reason) {
 function demo(k) {
   if (!Object.hasOwn(demos, k)) return
   ++attempt
+  if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
   session?.close()
   disconnectAfterStop = false
   clearTimeout(connectingTimer)
@@ -638,8 +645,13 @@ function checkCode() {
   return true
 }
 function connect(mac) {
-  if (!checkCode() || busy) return
-  if (!mac) addr = $('#addr').value.trim()
+  if (busy || session) return
+  if (link === 'tls' && !cert) return showCertificate()
+  if (!mac) {
+    addr = $('#addr').value.trim()
+    if (!privateIPv4(addr)) return toast('请输入有效的局域网 IPv4 地址')
+  }
+  if (!checkCode()) return
   const seq = ++attempt
   scanning = false
   sim = false
@@ -656,7 +668,7 @@ function connect(mac) {
       board = name
       caps = available
       message = ''
-      if (link === 'wifi') save('ip', addr)
+      if (link !== 'ble') save('ip', addr)
       try {
         init()
       } catch {
@@ -695,7 +707,7 @@ function connect(mac) {
     if (seq === attempt) endLink('连接超时')
   }, 14000)
   if (mac) host.ble(seq, mac)
-  else host.wifi(seq, addr)
+  else host.wifi(seq, addr, link === 'tls')
 }
 window.pinEvent = (seq, kind, payload) => {
   if (seq !== attempt) return
@@ -797,6 +809,7 @@ function action(cmd) {
   switch (a) {
     case 'theme':
     case 'style':
+      cancelScan()
       theme = arg || (theme === 'dark' ? 'light' : 'dark')
       save('theme', theme)
       render()
@@ -865,7 +878,7 @@ function action(cmd) {
       } else
         sheet(
           '启用硬件输出',
-          `<p>${esc(boardName())} · ${templates[id].name} · ${link === 'wifi' ? esc(addr) : '蓝牙 BLE'}</p>
+          `<p>${esc(boardName())} · ${templates[id].name} · ${link === 'ble' ? '蓝牙 BLE' : linkNames[link] + ' · ' + esc(addr)}</p>
            ${review(channels.flatMap((c, i) => (output(c) ? [{ i }] : [])))}
            <p>核对 GPIO、供电和行程，先支撑机构。启用后首次调节即发送指令，停止会撤销驱动力。</p><button class="primary wide" data-act="confirm">确认启用</button>`,
         )
@@ -941,7 +954,23 @@ function action(cmd) {
         render()
       }
       break
+    case 'certificate':
+      showCertificate()
+      break
+    case 'pickCert':
+      close()
+      host.document('cert', null)
+      break
+    case 'forgetCert':
+      close()
+      host.removeCertificate()
+      break
     case 'scan':
+      if (scanning) {
+        cancelScan()
+        render()
+        break
+      }
       if (!host) return toast('请在 Android 应用内扫描')
       if (!scanning) {
         devices = []

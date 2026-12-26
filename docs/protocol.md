@@ -2,7 +2,7 @@
 
 ## 传输
 
-同一个会话同一时刻只允许一个待回执请求。所有帧为 1 到 20 个可打印 ASCII 字符。Wi-Fi 使用私网 IPv4、TCP 8765，每帧另加单个 LF。BLE 每次 Write With Response 写入一帧，服务端用 Notify 回传一帧，不带换行。先启用通知，再开始握手。
+同一个会话同一时刻只允许一个待回执请求。所有帧为 1 到 20 个可打印 ASCII 字符。Wi-Fi 使用私网 IPv4、[TLS 8766](tls.md) 或兼容模式 TCP 8765，每帧另加单个 LF。BLE 每次 Write With Response 写入一帧，服务端用 Notify 回传一帧，不带换行。先启用通知，再开始握手。
 
 | GATT 对象 | UUID |
 | --- | --- |
