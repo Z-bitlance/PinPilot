@@ -20,7 +20,7 @@ public final class MainActivity extends Activity {
     private boolean foreground;
 
     interface Events { void post(String kind, String value); }
-    interface Transport { void send(String frame); void close(); }
+    interface Transport { void send(Outbound frame); void close(); }
 
     @Override public void onCreate(Bundle bundle) {
         super.onCreate(bundle);
@@ -155,10 +155,12 @@ public final class MainActivity extends Activity {
             });
         }
         @JavascriptInterface public void send(int seq,String frame) {
+            if (frame == null) return;
+            Outbound outbound = new Outbound(frame);
             ui.post(() -> {
                 if(!foreground||seq!=generation||current==null)return;
                 if(!frame.matches("[A-Za-z0-9 !+]{1,20}")) {event(seq,"error","帧格式错误");return;}
-                current.send(frame);
+                current.send(outbound);
             });
         }
         @JavascriptInterface public void disconnect() { ui.post(MainActivity.this::disconnect); }

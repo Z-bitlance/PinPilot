@@ -64,12 +64,17 @@ final class TcpLink implements MainActivity.Transport {
         }
     }
 
-    public synchronized void send(String frame) {
+    public synchronized void send(Outbound frame) {
         if (closed || output == null) return;
         writer.execute(() -> {
             if (closed) return;
+            if (frame.expired()) {
+                events.post("error", Outbound.EXPIRED);
+                close();
+                return;
+            }
             try {
-                output.write((frame + "\n").getBytes(StandardCharsets.US_ASCII));
+                output.write((frame.text + "\n").getBytes(StandardCharsets.US_ASCII));
                 output.flush();
             } catch (IOException ex) {
                 if (!closed) events.post("error", "Wi-Fi 写入失败");
