@@ -15,9 +15,24 @@ class SupervisionTest(unittest.TestCase):
                            {(3,"S"):(60,120), (4,"P"):(0,30)}, self.guard)
 
     def arm(self):
-        self.assertEqual(self.ep.frame("HTestOnly"), "P1 C3 2")
+        self.assertEqual(self.ep.frame("HTestOnly"), "P2 C3 2 2 1")
         self.assertEqual(self.ep.frame("+"), "+")
         self.assertEqual(self.ep.frame("W3 S 90"), "V3 S 90")
+
+    def test_limit_discovery_stays_within_one_ble_frame(self):
+        self.assertEqual(self.ep.frame("HTestOnly"), "P2 C3 2 2 1")
+        self.assertEqual(self.ep.frame("L0"), "L3 S 60 120")
+        self.assertEqual(self.ep.frame("L1"), "L4 P 0 30")
+        self.assertFalse(self.ep.armed)
+        caps = {i:"SP" for i in range(76, 100)}
+        limits = {(i,m):(1,100) for i in caps for m in "SP"}
+        ep = Endpoint("MAXBOARD9", caps, "TestOnly", self.io, limits, self.guard)
+        hello = ep.frame("HTestOnly")
+        self.assertEqual(hello, "P2 MAXBOARD9 24 48 1")
+        self.assertEqual(len(hello),20)
+        self.assertEqual(ep.frame("L47"),"L99 S 1 100")
+        self.assertEqual(ep.frame("L48"), "E PIN")
+        self.assertFalse(ep.auth)
 
     def test_board_limits(self):
         for frame in ("W3 S 59", "W3 S 121", "W4 P 31"):
@@ -69,7 +84,7 @@ class SupervisionTest(unittest.TestCase):
 
     def test_fragmented_frames_and_watchdog(self):
         c=self.open_stream()
-        for req,resp in [(b"HTestOnly",b"P1 C3 2"), (b"+",b"+"), (b"W3 S 91",b"V3 S 91")]:
+        for req,resp in [(b"HTestOnly",b"P2 C3 2 2 1"), (b"+",b"+"), (b"W3 S 91",b"V3 S 91")]:
             for b in req+b"\n":
                 c.sendall(bytes((b,)))
             self.assertEqual(c.recv(32),resp+b"\n")

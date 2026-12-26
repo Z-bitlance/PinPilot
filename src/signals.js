@@ -27,3 +27,20 @@ export function stickDelta(x, y, speed, dt) {
   const k = (((Math.min(length, 1) - 0.1) / 0.9) * speed * dt) / length
   return [x * k, -y * k]
 }
+
+// Local bounds define the reversal pivot. Constrain the physical side first,
+// then project that intersection back into UI coordinates without recentering.
+export function effective(c, limits = {}) {
+  const board = limits[c.pin + ':' + c.mode]
+  const wireMin = board ? Math.max(c.min, board[0]) : c.min
+  const wireMax = board ? Math.min(c.max, board[1]) : c.max
+  const conflict = wireMax <= wireMin
+  return {
+    wireMin,
+    wireMax,
+    board,
+    conflict,
+    min: conflict ? c.min : translate(c, c.reverse ? wireMax : wireMin),
+    max: conflict ? c.max : translate(c, c.reverse ? wireMin : wireMax),
+  }
+}

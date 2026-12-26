@@ -1527,3 +1527,17 @@ section .actions button:not(.primary, .danger) {
     height: 219px;
   }
 }
+
+.ack {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ack .error,
+.choice .error {
+  color: var(--red);
+}
+#boardLimit:not(:empty) {
+  margin-top: 8px;
+}

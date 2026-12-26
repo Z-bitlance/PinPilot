@@ -1,4 +1,4 @@
-"""PinPilot v1 state machine. Shared by MicroPython and the host test adapter."""
+"""PinPilot v1/v2 state machine. Shared by MicroPython and the host test adapter."""
 
 LIMITS = {"S": 180, "O": 1, "P": 100, "I": 1, "A": 65535}
 LEASE_MS = 1100
@@ -41,6 +41,7 @@ class Endpoint:
         self.name, self.caps, self.code, self.io = name, caps, code, io
         self.guard = guard
         self.pins = sorted(caps)
+        self.ranges = sorted(self.limits)
         self.close()
 
     def release(self):
@@ -85,6 +86,9 @@ class Endpoint:
             if line != "H" + self.code:
                 return self.reject("AUTH")
             self.auth = True
+            if self.ranges or self.guard is not None:
+                return "P2 %s %d %d %d" % (self.name, len(self.pins), len(self.ranges),
+                                            int(self.guard is not None))
             return "P1 %s %d" % (self.name, len(self.pins))
         if line == "!":
             self.release()
@@ -103,6 +107,10 @@ class Endpoint:
         if op == "C" and len(args) == 1 and n < len(self.pins):
             p = self.pins[n]
             return "C%d %s" % (p, self.caps[p])
+        if op == "L" and len(args) == 1 and n < len(self.ranges):
+            pin, mode = self.ranges[n]
+            lo, hi = self.limits[(pin, mode)]
+            return "L%d %s %d %d" % (pin, mode, lo, hi)
         if n not in self.caps or len(args) < 2 or len(args[1]) != 1 or args[1] not in self.caps[n]:
             return self.reject("PIN")
         m = args[1]

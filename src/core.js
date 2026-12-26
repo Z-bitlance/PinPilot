@@ -1,4 +1,4 @@
-import { modes, translate } from './signals.js'
+import { modes, translate, effective } from './signals.js'
 import { checkScale } from './sensor.js'
 export { modes, clamp, palette, translate, stickDelta } from './signals.js'
 export { Session } from './session.js'
@@ -71,7 +71,7 @@ export const templates = {
 // Each DP state covers a subset of up to eight signal roles. A pin is processed
 // only once. Prefer full coverage, then unchanged assignments, then lower pins.
 // A greedy first fit can leave a PWM-only role stranded on mixed-mode boards.
-export function matchPins(roles, caps, required = roles.length) {
+export function matchPins(roles, caps, required = roles.length, limits = {}) {
   if (!roles.length || roles.length > 8) throw Error('通道数需为 1 到 8')
   const size = 1 << roles.length,
     dp = Array(size).fill(null)
@@ -91,6 +91,8 @@ export function matchPins(roles, caps, required = roles.length) {
       roles.forEach(({ mode, pin }, i) => {
         const bit = 1 << i
         if (mask & bit || !caps[key].includes(mode)) return
+        const bounds = limits[n + ':' + mode]
+        if (bounds && Math.max(roles[i].min, bounds[0]) >= Math.min(roles[i].max, bounds[1])) return
         const next = { score: prev.score + 10 + Number(pin === n), pins: prev.pins.slice() }
         next.pins[i] = n
         if (better(next, dp[mask | bit])) dp[mask | bit] = next
@@ -139,13 +141,14 @@ export function project(id, caps) {
 
 // Never infer a safe value from an example's initial pose. All values in this
 // plan are UI coordinates. Physical zero is distinct on a reversed channel.
-export function groupPlan(channels, bench) {
+export function groupPlan(channels, bench, limits = {}) {
   const commands = []
   const skipped = []
   channels.forEach((c, i) => {
     const wire = bench ? 0 : 90
     if (bench ? !['P', 'O'].includes(c.mode) : c.mode !== 'S') return
-    if (wire < c.min || wire > c.max) {
+    const bounds = effective(c, limits)
+    if (bounds.conflict || wire < bounds.wireMin || wire > bounds.wireMax) {
       skipped.push(i)
       return
     }

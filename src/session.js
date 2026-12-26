@@ -1,4 +1,4 @@
-import { modes, translate } from './signals.js'
+import { modes, translate, effective } from './signals.js'
 
 const TIMEOUT = 750
 const MAX_QUEUE_AGE = 500
@@ -23,6 +23,10 @@ export class Session {
     this.queue = new Map()
     this.inputs = []
     this.caps = {}
+    this.limits = {}
+    this.guarded = false
+    this.limitCount = 0
+    this.version = 1
     this.phase = 'offline'
     this.metrics = { rtt: null, frames: 0, reads: 0, writes: 0, coalesced: 0 }
   }
@@ -42,25 +46,44 @@ export class Session {
     this.used = true
     this.phase = 'connecting'
     this.request('H' + token, (msg) => {
-      const m = /^P1 ([A-Z0-9_-]{1,9}) ([1-9]|1[0-9]|2[0-4])$/.exec(msg)
-      if (!m) throw Error('板卡标识错误')
-      this.board = m[1]
-      this.count = +m[2]
+      const m =
+        /^P([12]) ([A-Z0-9_-]{1,9}) ([1-9]|1[0-9]|2[0-4])(?: (0|[1-9]|[1-3][0-9]|4[0-8]) ([01]))?$/.exec(
+          msg,
+        )
+      if (!m || (m[1] === '2') !== (m[4] !== undefined)) throw Error('板卡标识错误')
+      this.version = +m[1]
+      this.board = m[2]
+      this.count = +m[3]
+      this.limitCount = Number(m[4] || 0)
+      this.guarded = m[5] === '1'
+      if (this.limitCount > this.count * 2) throw Error('板端限幅数量错误')
       this.cap(0)
     })
   }
   cap(i) {
-    if (i === this.count) {
-      this.phase = 'locked'
-      this.connectedAt = this.last
-      this.events.ready(this.board, this.caps)
-      return
-    }
+    if (i === this.count) return this.limit(0)
     this.request('C' + i, (line) => {
       const m = /^C(0|[1-9]\d?) ([ISPOA]{1,5})$/.exec(line)
       if (!m || this.caps[m[1]] || new Set(m[2]).size !== m[2].length) throw Error('引脚能力异常')
       this.caps[m[1]] = m[2]
       this.cap(i + 1)
+    })
+  }
+  limit(i) {
+    if (i === this.limitCount) {
+      this.phase = 'locked'
+      this.connectedAt = this.last
+      this.events.ready(this.board, this.caps)
+      return
+    }
+    this.request('L' + i, (line) => {
+      const m = /^L(0|[1-9]\d?) ([SP]) (0|[1-9]\d{0,2}) ([1-9]\d{0,2})$/.exec(line)
+      if (!m || !this.caps[m[1]]?.includes(m[2]) || +m[3] >= +m[4] || +m[4] > modes[m[2]].max)
+        throw Error('板端限幅异常')
+      const key = m[1] + ':' + m[2]
+      if (this.limits[key]) throw Error('板端限幅重复')
+      this.limits[key] = [+m[3], +m[4]]
+      this.limit(i + 1)
     })
   }
   receive(msg) {
@@ -105,7 +128,12 @@ export class Session {
   }
   arm() {
     if (this.phase !== 'locked' || this.wantArm) return
-    if (this.bindings && this.inputs.length === this.bindings.size) return
+    if (
+      this.bindings &&
+      (this.inputs.length === this.bindings.size ||
+        [...this.bindings].some((c) => effective(c, this.limits).conflict))
+    )
+      return
     this.wantArm = true
     this.tick()
   }
@@ -124,6 +152,8 @@ export class Session {
       (this.bindings && !this.bindings.has(c))
     )
       return false
+    const { min, max, conflict } = effective(c, this.limits)
+    if (conflict || !Number.isInteger(value) || value < min || value > max) return false
     if (this.queue.has(c.pin)) this.metrics.coalesced++
     this.queue.set(c.pin, [c, translate(c, value), this.now()])
     return true

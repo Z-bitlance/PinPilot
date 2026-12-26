@@ -1,10 +1,15 @@
+import { effective } from './signals.js'
 import { decodeProfile, matchPins, validate } from './core.js'
 
 // A transfer must keep every configured channel. Never silently drop an input
 // simply because it was optional in the original example.
-export function propose(text, targetCaps) {
+export function propose(text, targetCaps, limits = {}) {
   const source = decodeProfile(text)
-  const channels = validate(source.template, matchPins(source.channels, targetCaps), targetCaps)
+  const channels = validate(
+    source.template,
+    matchPins(source.channels, targetCaps, source.channels.length, limits),
+    targetCaps,
+  )
   const moved = channels.filter((c, i) => c.pin !== source.channels[i].pin).length
   return { source, channels, moved }
 }
@@ -38,10 +43,14 @@ export function namedCopy(library, name, profile, index = -1) {
   return library.map((v, i) => (i === index ? item : v))
 }
 
-export function pinSettings(profile) {
+export function pinSettings(profile, boardLimits = {}) {
   const { channels } = decodeProfile(JSON.stringify(profile))
   const pins = channels.map((c) => `${c.pin}: "${c.mode}"`)
   const limited = channels.filter((c) => ['S', 'P'].includes(c.mode))
-  const limits = limited.map((c) => `(${c.pin}, "${c.mode}"): (${c.min}, ${c.max})`)
+  const limits = limited.map((c) => {
+    const { wireMin, wireMax, conflict } = effective(c, boardLimits)
+    if (conflict) throw Error('GPIO ' + c.pin + ' 限幅冲突，请先修正映射')
+    return `(${c.pin}, "${c.mode}"): (${wireMin}, ${wireMax})`
+  })
   return `PINS = {${pins.join(', ')}}\nOUTPUT_LIMITS = {${limits.join(', ')}}`
 }

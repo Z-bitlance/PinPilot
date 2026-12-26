@@ -26,6 +26,9 @@ export function connectionPage({
   host,
   message,
   metrics,
+  version,
+  limits,
+  guarded,
   caps,
 }) {
   const tls = link === 'tls',
@@ -67,7 +70,7 @@ export function connectionPage({
     ]
       .map(([id, label]) => `<div><small>${label}</small><b id="stat-${id}">—</b></div>`)
       .join('')}</div>
-    <p>板端声明了 ${Object.keys(caps).length} 个引脚。${tls ? '已验证板卡证书。' : '此会话未启用应用层加密。'}</p>
+    <p>协议 P${version} · ${Object.keys(caps).length} 个引脚 · ${Object.keys(limits).length} 条板端限幅。 ${guarded ? '已配置使能输入。' : ''}${tls ? '已验证板卡证书。' : '此会话未启用应用层加密。'}</p>
     <button class="primary wide" data-act="console">打开控制台</button></article>`
       : `<h3>连接开发板</h3><article class="deviceCard">
     <div class="segment links">${Object.entries(linkNames)

@@ -18,6 +18,7 @@ import { Trace } from './trace.js'
 import { scope, plot, bindScope } from './scope.js'
 import { profileUI } from './profile-ui.js'
 import { saveFile } from './files.js'
+import { effective } from './signals.js'
 import { axes } from './orbit.js'
 import { mountScene } from './scene.js'
 
@@ -52,6 +53,14 @@ let page = 'console',
   theme = load('theme') === 'dark' ? 'dark' : 'light',
   mode = 'fine',
   full = false
+let limits = {}
+const boundsFor = (c) => effective(c, limits)
+const conflicted = () => channels.some((c) => boundsFor(c).conflict)
+function limitText(c) {
+  const { board, conflict } = boundsFor(c)
+  if (!board) return ''
+  return (conflict ? '范围冲突 · ' : '') + '板端 ' + format(c, board[0]) + '–' + format(c, board[1])
+}
 let channels = [],
   values = [],
   actual = [],
@@ -106,7 +115,11 @@ function init(list) {
       list = project(id, caps)
     }
   channels = list
-  values = list.map((c) => (sim ? c.start : clamp(c.mode === 'S' ? 90 : 0, c.min, c.max)))
+  values = list.map((c) => {
+    if (sim) return c.start
+    const { wireMin, wireMax, conflict } = boundsFor(c)
+    return conflict ? c.start : translate(c, clamp(c.mode === 'S' ? 90 : 0, wireMin, wireMax))
+  })
   actual = list.map((c, i) => (sim && (armed || !output(c)) ? values[i] : null))
   trace = new Trace(channels, sim)
   if (sim) {
@@ -236,7 +249,8 @@ function format(c, v) {
   return v + modes[c.mode].unit
 }
 function row(c, i) {
-  const d = !armed || !active() ? 'disabled' : ''
+  const { min, max, conflict } = boundsFor(c)
+  const d = !armed || !active() || busy || conflict ? 'disabled' : ''
   const logical = output(c),
     toggle = c.mode === 'O'
   return `<div class="ctrl ${logical ? '' : 'monitor'}" style="--color:${palette[i]}">
@@ -248,12 +262,12 @@ function row(c, i) {
           ? `<div class="step"><button data-act="sub:${i}" aria-label="减小${esc(c.label)}" ${d}>${icon('minus', 16)}</button><button id="val${i}" data-act="number:${i}" ${d}></button><button data-act="add:${i}" aria-label="增大${esc(c.label)}" ${d}>${icon('plus', 16)}</button></div>`
           : `<b id="val${i}"></b>`
     }
-    </div>${!toggle && logical ? `<input id="range${i}" data-index="${i}" aria-label="${esc(c.label)}" type="range" min="${c.min}" max="${c.max}" step="1" ${d}>` : ''}
-    ${!sim && logical ? `<div class="ack" id="ack${i}"></div>` : ''}
+    </div>${!toggle && logical ? `<input id="range${i}" data-index="${i}" aria-label="${esc(c.label)}" type="range" min="${min}" max="${max}" step="1" ${d}>` : ''}
+    ${!sim && logical ? `<div class="ack"><span class="${conflict ? 'error' : ''}">${limitText(c)}</span><span id="ack${i}"></span></div>` : ''}
     </div>`
 }
 function controls() {
-  const group = groupPlan(channels, templates[id].flex)
+  const group = groupPlan(channels, templates[id].flex, limits)
   const canStop = armed || enabling()
   const t = templates[id],
     stick = mode === 'stick' && t.stick,
@@ -277,9 +291,10 @@ function controls() {
       outs.length
         ? `<div class="actions">
     ${group.commands.length ? `<button data-act="center" ${!armed || !active() || busy ? 'disabled' : ''}>${icon('reset', 17)}${t.flex ? '电平与 PWM 置零' : '关节归中'}</button>` : ''}
-    <button class="${canStop ? 'danger' : 'primary'}" data-act="${canStop ? 'stop' : 'arm'}" ${!active() ? 'disabled' : ''}>${icon(canStop ? 'stop' : 'play', 16)}${enabling() ? '取消启用' : busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
+    <button class="${canStop ? 'danger' : 'primary'}" data-act="${canStop ? 'stop' : 'arm'}" ${!active() || (!canStop && conflicted()) ? 'disabled' : ''}>${icon(canStop ? 'stop' : 'play', 16)}${enabling() ? '取消启用' : busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
         : ''
     }
+    ${conflicted() ? '<button class="caution" data-act="map">板端与本机范围冲突，点击检查引脚映射</button>' : ''}
     ${t.sense ? '<button data-act="dual" class="sensorAction">' + icon('wave', 18) + '双通道对照</button><p class="tip">模型按两路 ADC 的标定值推算姿态。当前模板只采集输入，无输出指令。</p>' : !sim ? `<p class="tip">${!active() ? '连接已断开，读数已失效。' : t.flex ? '显示输入采样与板端设定，未下发的输出保持暗色。' : '模型显示映射后的指令角度，回执为板端设定值。'}</p>` : ''}
    </div>`
 }
@@ -323,7 +338,10 @@ function releaseStick() {
 function setValue(i, v) {
   const c = channels[i]
   if (!c || !output(c) || !armed || busy || !active() || !Number.isFinite(v)) return
-  const next = clamp(Math.round(v), c.min, c.max)
+  const { min, max, conflict } = boundsFor(c)
+  if (conflict) return
+  const next = Math.round(v)
+  if (next < min || next > max || (next === values[i] && actual[i] === next)) return
   if (!sim && !session.write(c, next)) return
   values[i] = next
   if (sim && next !== actual[i]) {
@@ -359,9 +377,15 @@ function refresh() {
     }
     if (sw) sw.setAttribute('aria-checked', !!v)
     if (r) {
+      const disabled = !armed || !active() || busy || boundsFor(c).conflict
+      $('[data-act="sub:' + i + '"]').disabled = disabled || v <= Number(r.min)
+      $('[data-act="add:' + i + '"]').disabled = disabled || v >= Number(r.max)
       r.setAttribute('aria-valuetext', format(c, v))
       if (r.valueAsNumber !== v) r.value = v
-      r.style.setProperty('--pct', ((v - c.min) / (c.max - c.min)) * 100 + '%')
+      r.style.setProperty(
+        '--pct',
+        ((v - Number(r.min)) / (Number(r.max) - Number(r.min))) * 100 + '%',
+      )
     }
     if (a)
       a.textContent = busy
@@ -400,6 +424,7 @@ function details(i) {
     <p>${sim ? '模拟值' : output(c) ? '目标值' : '最近采样'}　<b id="sample${output(c) ? 'Output' : i}">${format(c, output(c) ? v : actual[i])}</b></p>
     ${templates[id].sense ? `<p>角度标定　${(c.scale ?? fullScale)[0]} → 0° · ${(c.scale ?? fullScale)[1]} → 180°</p><button class="wide primary" data-act="calibrate:${i}">两点标定</button>` : ''}
     ${output(c) ? `<p>映射输出　${format(c, raw)}${c.mode === 'S' ? ' · ' + (1100 + Math.floor((raw * 800) / 180)) + ' μs（名义脉宽）' : ''}</p><p>输出状态　${!active() ? '失效' : !armed ? '锁定' : actual[i] == null ? '未下发' : sim ? '模拟' : format(c, translate(c, actual[i])) + '（板端设定）'}</p>` : ''}
+    ${boundsFor(c).board ? `<p>${limitText(c)} · 界面可调 ${format(c, boundsFor(c).min)}–${format(c, boundsFor(c).max)}</p>` : ''}
     ${c.mode === 'S' ? '<p>3D 姿态由指令推算，实际角度需要独立传感器确认。</p>' : ''}
     <div class="actions"><button data-act="signal:${i}">查看信号</button><button data-act="edit:${i}" class="primary">编辑映射</button></div>`,
   )
@@ -419,7 +444,7 @@ function mapping() {
       (
         c,
         i,
-      ) => `<button class="choice" data-act="edit:${i}" style="--color:${palette[i]}"><i></i><div><strong>${esc(c.label)}</strong><small>GPIO ${c.pin} · ${modes[c.mode].protocol}${c.reverse ? ' · 反向' : ''}</small></div>
+      ) => `<button class="choice" data-act="edit:${i}" style="--color:${palette[i]}"><i></i><div><strong>${esc(c.label)}</strong><small>GPIO ${c.pin} · ${modes[c.mode].protocol}${c.reverse ? ' · 反向' : ''}</small>${limitText(c) ? `<small class="${boundsFor(c).conflict ? 'error' : ''}">${limitText(c)}</small>` : ''}</div>
     <b id="reading${i}"></b>${icon('right', 16)}</button>`,
     )
     .join('')}</article>
@@ -449,6 +474,7 @@ function edit(i, preferred) {
     <div class="pair"><label>引脚<select name="pin">${available.map((n) => `<option value="${n}" ${pin === n ? 'selected' : ''}>GPIO ${n}${channels.some((c, j) => j !== i && c.pin === n) ? '（互换）' : ''}</option>`).join('')}</select></label>
     <label>信号模式<select name="mode" ${flex ? '' : 'disabled'}></select></label></div>
     <div class="pair" id="bounds"><label>下限<input name="min" type="number" required></label><label>上限<input name="max" type="number" required></label></div>
+    <small id="boardLimit"></small>
     <label id="reverse"><input name="reverse" type="checkbox" ${old?.reverse ? 'checked' : ''}>反向输出</label>
     <div class="actions">${flex && !add && channels.length > 1 ? '<button type="button" class="danger" data-act="delete:' + i + '">删除通道</button>' : ''}<button class="primary" type="submit">保存映射</button></div></form>`,
   )
@@ -459,6 +485,10 @@ function edit(i, preferred) {
       b = old?.mode === m ? old : null
     e.min.value = b?.min ?? 0
     e.max.value = b?.max ?? modes[m].max
+    const allowed = limits[e.pin.value + ':' + m]
+    $('#boardLimit').textContent = allowed
+      ? '板端上报 ' + allowed.join('–') + modes[m].unit + '，调节使用两者的交集。'
+      : ''
     $('#bounds').hidden = !['S', 'P'].includes(m)
     $('#reverse').hidden = modes[m].read
     if (!b) e.reverse.checked = false
@@ -492,6 +522,8 @@ function edit(i, preferred) {
       reverse: !modes[m].read && e.reverse.checked,
       start: clamp(old?.mode === m ? old.start : m === 'S' ? 90 : 0, min, max),
     }
+    if (next.some((x, j) => x !== channels[j] && boundsFor(x).conflict))
+      return toast('选定引脚的板端限幅与本机范围无重叠，请调整')
     storeProject(next)
   }
 }
@@ -522,6 +554,7 @@ function storeProject(next) {
 const profiles = profileUI({
   current: () => ({
     profile: { version: 1, board, template: id, channels },
+    limits,
     sim,
     caps,
     linked: !!session || busy || scanning,
@@ -583,6 +616,9 @@ function connections() {
     scanning,
     message,
     metrics: lastMetrics,
+    limits,
+    guarded: session?.guarded,
+    version: session?.version,
   })
 }
 function showCertificate() {
@@ -646,6 +682,7 @@ function demo(k) {
   message = ''
   board = k
   caps = demos[k].caps
+  limits = {}
   save('board', k)
   init()
   go('console')
@@ -684,6 +721,7 @@ function connect(mac) {
       busy = false
       board = name
       caps = available
+      limits = session.limits
       message = ''
       if (link !== 'ble') save('ip', addr)
       try {
@@ -776,7 +814,9 @@ function review(commands) {
     commands
       .map(({ i, wire }) => {
         const c = channels[i]
-        const value = wire == null ? format(c, c.min) + ' – ' + format(c, c.max) : format(c, wire)
+        const { wireMin, wireMax } = boundsFor(c)
+        const value =
+          wire == null ? format(c, wireMin) + ' – ' + format(c, wireMax) : format(c, wire)
         return `<div><code>GPIO ${c.pin}</code><span>${esc(c.label)}<small>${modes[c.mode].name}${c.reverse ? ' · 反向' : ''}</small></span><strong>${value}</strong></div>`
       })
       .join('') +
@@ -786,7 +826,7 @@ function review(commands) {
 function groupAction(confirmed) {
   if (!armed || !active() || busy) return
   const bench = templates[id].flex
-  const { commands, skipped } = groupPlan(channels, bench)
+  const { commands, skipped } = groupPlan(channels, bench, limits)
   if (!commands.length) return
   if (!confirmed && (!sim || skipped.length)) {
     const omitted = skipped.length
@@ -866,9 +906,10 @@ function action(cmd) {
       setValue(i, values[i] + (a === 'add' ? 1 : -1))
       break
     case 'number': {
+      const { min, max } = boundsFor(c)
       sheet(
         esc(c.label),
-        `<form id="numeric"><label>目标值（${c.min} – ${c.max}${modes[c.mode].unit}）<input type="number" required step="1" min="${c.min}" max="${c.max}" value="${values[i]}"></label><button class="wide primary">确定</button></form>`,
+        `<form id="numeric"><label>目标值（${min} – ${max}${modes[c.mode].unit}）<input type="number" required step="1" min="${min}" max="${max}" value="${values[i]}"></label><button class="wide primary">确定</button></form>`,
       )
       const input = $('#numeric input')
       input.focus()
@@ -890,7 +931,7 @@ function action(cmd) {
       stop()
       break
     case 'arm':
-      if (!channels.some(output)) return
+      if (!channels.some(output) || conflicted()) return
       if (sim) {
         armed = true
         actual = values.slice()
@@ -903,11 +944,11 @@ function action(cmd) {
           '启用硬件输出',
           `<p>${esc(boardName())} · ${templates[id].name} · ${link === 'ble' ? '蓝牙 BLE' : linkNames[link] + ' · ' + esc(addr)}</p>
            ${review(channels.flatMap((c, i) => (output(c) ? [{ i }] : [])))}
-           <p>核对 GPIO、供电和行程，先支撑机构。启用后首次调节即发送指令，停止会撤销驱动力。</p><button class="primary wide" data-act="confirm">确认启用</button>`,
+           <p>${session?.guarded ? '板端配置了使能输入。' : ''}以上为映射后的可用范围。核对 GPIO、供电和行程，先支撑机构。启用后首次调节即发送指令，停止会撤销驱动力。</p><button class="primary wide" data-act="confirm">确认启用</button>`,
         )
       break
     case 'confirm':
-      if (!editable() || sim) return
+      if (!editable() || sim || conflicted()) return
       close()
       busy = true
       session?.arm()
@@ -1095,7 +1136,8 @@ setInterval(() => {
     joy.time = now
     templates[id].stick.forEach((i, j) => {
       const c = channels[i]
-      joy.values[i] = clamp(joy.values[i] + d[j], c.min, c.max)
+      const { min, max } = boundsFor(c)
+      joy.values[i] = clamp(joy.values[i] + d[j], min, max)
       if (Math.round(joy.values[i]) !== values[i]) setValue(i, joy.values[i])
     })
   }

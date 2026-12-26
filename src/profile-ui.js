@@ -1,3 +1,4 @@
+import { effective } from './signals.js'
 import { demos, modes, templates, decodeProfile } from './core.js'
 import { saveFile, openProfile } from './files.js'
 import { checkName, namedCopy, pinSettings, propose, readLibrary } from './profiles.js'
@@ -42,11 +43,11 @@ export function profileUI({ current, allowEdit, apply, save, sheet, toast }) {
     $('#profile').value = format(profile)
   }
   function preview(text) {
-    const { profile, caps, sim } = current()
+    const { profile, caps, sim, limits, linked } = current()
     const source = decodeProfile(text)
     let plan
     try {
-      plan = propose(text, caps)
+      plan = propose(text, caps, limits)
     } catch (e) {
       sheet(
         '当前板卡无法适配',
@@ -62,13 +63,13 @@ export function profileUI({ current, allowEdit, apply, save, sheet, toast }) {
     const original = source.channels
     sheet(
       '核对方案',
-      `<p>${templates[source.template].name} · ${title(source.board)} → ${title(profile.board)}（${sim ? '模拟' : '已连接'}）</p>
+      `<p>${templates[source.template].name} · ${title(source.board)} → ${title(profile.board)}（${sim ? '模拟' : linked ? '已连接' : '已断开'}）</p>
       <div class="review proposed">${channels
         .map(
           (
             c,
             i,
-          ) => `<div><span>${esc(c.label)}<small>${modes[c.mode].name} · ${c.min}–${c.max}${c.reverse ? ' · 反向' : ''}${c.scale ? ' · 已标定' : ''}</small></span>
+          ) => `<div><span>${esc(c.label)}<small>${modes[c.mode].name} · ${c.min}–${c.max}${c.reverse ? ' · 反向' : ''}${c.scale ? ' · 已标定' : ''}</small>${effective(c, limits).board ? `<small>板端 ${effective(c, limits).board.join('–')}</small>` : ''}</span>
         <strong>${c.pin !== original[i].pin ? 'GPIO ' + original[i].pin + ' → ' : ''}GPIO ${c.pin}</strong></div>`,
         )
         .join('')}</div>
@@ -128,6 +129,7 @@ export function profileUI({ current, allowEdit, apply, save, sheet, toast }) {
   }
   function settings() {
     const profile = snapshot()
+    const code = pinSettings(profile, current().limits)
     sheet(
       '板端引脚配置',
       `<p>${info(profile)}。以下两项供 MicroPython 的 pinpilot_config.py 使用，只列当前通道各自的模式。</p>
@@ -135,7 +137,7 @@ export function profileUI({ current, allowEdit, apply, save, sheet, toast }) {
       <p>请先按原理图确认引脚可用性，并与原有的 OUTPUT_LIMITS 取更严格的范围。手机配置无法验证机械行程。请保留板端联锁和更严格的限制。</p>
       ${button('copySettings', '复制引脚配置', 'wide primary')}`,
     )
-    $('#settings').value = pinSettings(profile)
+    $('#settings').value = code
   }
   return {
     open(text) {

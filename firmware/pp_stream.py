@@ -1,4 +1,4 @@
-"""Single-client v1 stream. Identical framing and supervision on host and board."""
+"""Single-client v1/v2 stream. Identical framing and supervision on host and board."""
 import select
 import time
 
