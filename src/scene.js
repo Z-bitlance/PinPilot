@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { clamp, palette } from './signals.js'
-import { orbit, projectAxes } from './orbit.js'
+import { orbit, projectAxes, placeLabel } from './orbit.js'
 import { schematic } from './schematic.js'
 
 const rad = Math.PI / 180
@@ -432,19 +432,7 @@ export function mountScene(el, id, channels, initial, select) {
       }
     }
     anchors.forEach(({ b, i, x, y, bx, by }) => {
-      if (id !== 'bench') {
-        let dx =
-            (i === 0 ? 1 : i === 1 || id === 'arm' ? -1 : 1) *
-            clamp(w * (i === 0 ? 0.25 : 0.215), 49, 98),
-          dy = i === 0 ? -4 : i === 1 ? -11 : 6
-        if ((x + dx > w - 38 || x + dx < 38) && Math.min(x, w - x) < 73) dx = -dx
-        bx = clamp(x + dx, 37, w - 37)
-        by = clamp(y + dy, 69, h - 22)
-        for (const [u, v] of used)
-          if (Math.abs(u - bx) < 70 && Math.abs(v - by) < 30) by += by > h / 2 ? -31 : 31
-        if ((bx < 82 || bx > w - 82) && by > h - 56) by = h - 56
-        used.push([bx, by])
-      }
+      if (id !== 'bench') ({ bx, by } = placeLabel(id, i, x, y, w, h, used))
       b.style.left = bx + 'px'
       b.style.top = by + 'px'
       const line = b.firstChild

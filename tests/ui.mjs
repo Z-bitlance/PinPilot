@@ -253,6 +253,25 @@ try {
     await page.setViewportSize({ width, height })
     await page.evaluate(() => window.scrollTo(0, 0))
     await shoot('compact-' + width)
+    assert.ok(
+      await page.evaluate(() => {
+        const boxes = Array.from(document.querySelectorAll('.tag:not([hidden])'), (e) =>
+          e.getBoundingClientRect(),
+        )
+        return (
+          boxes.length === 3 &&
+          boxes.every((b, i) =>
+            boxes
+              .slice(i + 1)
+              .every(
+                (c) =>
+                  b.right <= c.left || b.left >= c.right || b.top >= c.bottom || b.bottom <= c.top,
+              ),
+          )
+        )
+      }),
+      'GPIO labels overlap at ' + width,
+    )
     const stop = await page.locator('[data-act="stop"]').first().boundingBox()
     assert.ok(stop.y >= 0 && stop.y + stop.height <= height, 'stop must stay in view')
   }

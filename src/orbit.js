@@ -123,3 +123,28 @@ export function projectAxes(axis, e) {
     text.style.opacity = Math.hypot(dx, dy) < 0.28 ? '0' : '1'
   })
 }
+
+// Fit callouts around the header, axes, reset button and other pin labels.
+// Measure in CSS pixels so the same clearances work across pixel densities.
+export function placeLabel(id, i, x, y, w, h, used) {
+  const width = clamp(w * (i === 0 ? 0.25 : 0.215), 49, 98)
+  const sign = i === 0 ? 1 : i === 1 || id === 'arm' ? -1 : 1
+  const targetX = x + sign * width,
+    targetY = y + [-4, -11, 6][i]
+  let best = null
+  for (const xx of [targetX, x - sign * width, 37, w - 37, w / 2]) {
+    const bx = clamp(xx, 37, w - 37)
+    const bottom = bx < 88 || bx > w - 88 ? h - 64 : h - 18
+    for (const yy of [targetY, 69, bottom, ...used.flatMap(([, v]) => [v - 31, v + 31])]) {
+      const by = clamp(yy, 69, Math.max(69, bottom))
+      const overlap = used.some(([u, v]) => Math.abs(u - bx) < 72 && Math.abs(v - by) < 29)
+      const score =
+        (overlap ? 10000 : 0) +
+        (Math.hypot(bx - x, by - y) < 45 ? 300 : 0) +
+        Math.hypot(bx - targetX, by - targetY)
+      if (!best || score < best.score) best = { bx, by, score }
+    }
+  }
+  used.push([best.bx, best.by])
+  return best
+}
