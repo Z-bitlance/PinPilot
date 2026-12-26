@@ -25,6 +25,7 @@ export function connectionPage({
   cert,
   host,
   message,
+  normalClose,
   metrics,
   version,
   limits,
@@ -91,7 +92,7 @@ export function connectionPage({
     <div id="found"></div><p class="hint">${host ? (tls ? '证书不匹配时连接会中止。请从可信渠道导入，切勿导入私钥。' : '需运行相同连接模式的 PinPilot 固件。') : '当前为离线预览，实际通信请使用 Android 应用。'}</p>
     </article>`
   }
-  ${message ? `<p role="status" class="${busy ? '' : 'error'}">${esc(message)}</p>` : ''}
+  ${message ? `<p role="status" class="${busy || normalClose ? '' : 'error'}">${esc(message)}</p>` : ''}
   ${!connected && metrics ? `<div class="recentSession"><small>上次会话</small>接收 ${metrics.frames} 帧 · 输入 ${metrics.reads} 次 · 写入 ${metrics.writes} 次</div>` : ''}
   <h3>界面风格</h3>
   <article class="list">${[

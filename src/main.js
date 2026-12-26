@@ -19,6 +19,7 @@ import { scope, plot, bindScope } from './scope.js'
 import { profileUI } from './profile-ui.js'
 import { saveFile } from './files.js'
 import { effective } from './signals.js'
+import { settings, tuningButton, tuningForm, previewTuning, readTuning } from './joystick.js'
 import { axes } from './orbit.js'
 import { mountScene } from './scene.js'
 
@@ -67,7 +68,7 @@ let channels = [],
   trace,
   scene,
   joy = null,
-  speed = 36
+  tuning = settings()
 let sim = true,
   armed = true,
   busy = false,
@@ -78,6 +79,8 @@ let sim = true,
   lastMetrics = null,
   addr = load('ip') || '192.168.4.1',
   message = '',
+  normalClose = false,
+  enablingRequested = false,
   attempt = 0,
   devices = [],
   scanning = false
@@ -121,6 +124,7 @@ function init(list) {
     return conflict ? c.start : translate(c, clamp(c.mode === 'S' ? 90 : 0, wireMin, wireMax))
   })
   actual = list.map((c, i) => (sim && (armed || !output(c)) ? values[i] : null))
+  tuning = settings(load('joystick.' + key()))
   trace = new Trace(channels, sim)
   if (sim) {
     const now = performance.now()
@@ -227,13 +231,14 @@ function render() {
       ${round(theme === 'dark' ? 'sun' : 'moon', theme === 'dark' ? '切换到轻盈模式' : '切换到工业模式', 'theme')}
     </header>
     <main class="${page}">${{ console: controls, wave: () => scope(trace), map: mapping, device: connections }[page]()}</main>
-    ${page !== 'console' && (armed || enabling()) && !sim ? '<button class="floating danger" data-act="stop">' + icon('stop', 15) + '停止输出</button>' : ''}
     <nav>${Object.entries(tabs)
       .map(
         ([k, v]) =>
           `<button data-act="${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k, 22)}${v}</button>`,
       )
-      .join('')}</nav>`
+      .join(
+        '',
+      )}${page !== 'console' && !sim && (armed || enabling()) ? `<button class="navStop danger" data-act="stop" aria-label="停止输出">${icon('stop', 19)}停止输出</button>` : ''}</nav>`
   if (page === 'console') {
     if (scene) {
       scene.attach($('#view'))
@@ -299,9 +304,26 @@ function controls() {
    </div>`
 }
 function stickPanel() {
-  return `<div class="stickPanel"><div class="pad ${armed ? '' : 'disabled'}"><div class="knob"></div></div>
+  return `<div class="stickPanel"><div class="pad axis-${tuning.axis} ${armed ? '' : 'disabled'}"><div class="knob"></div></div>
   <div class="stickInfo">${templates[id].stick.map((i, j) => `<label style="--color:${palette[i]}">${j ? 'Y' : 'X'} · ${esc(channels[i].label)}</label><b id="val${i}"></b>`).join('')}
-  <small id="speed">速度 ${speed}°/s</small><input aria-label="摇杆速度" id="rate" type="range" min="10" max="90" value="${speed}"></div></div>`
+  <small id="speed">速度 ${tuning.speed}°/s</small><input aria-label="摇杆速度" id="rate" type="range" min="10" max="90" value="${tuning.speed}">
+  ${tuningButton(tuning)}</div></div>`
+}
+function tuneStick() {
+  const [x, y] = templates[id].stick
+  sheet('摇杆手感', tuningForm(tuning, channels[x], channels[y]))
+  const form = $('#tuning')
+  form.oninput = () => previewTuning(form)
+  form.onsubmit = (e) => {
+    e.preventDefault()
+    const next = readTuning(form)
+    if (!save('joystick.' + key(), next)) return
+    tuning = next
+    close()
+    render()
+    toast('手感已保存，下一次拖动生效')
+  }
+  previewTuning(form)
 }
 function bindStick() {
   const pad = $('.pad')
@@ -312,6 +334,8 @@ function bindStick() {
       r = b.width * 0.35
     let x = (e.clientX - b.left - b.width / 2) / r,
       y = (e.clientY - b.top - b.height / 2) / r
+    if (tuning.axis === 'x') y = 0
+    if (tuning.axis === 'y') x = 0
     const ratio = Math.max(1, Math.hypot(x, y))
     joy.x = x / ratio
     joy.y = y / ratio
@@ -615,6 +639,7 @@ function connections() {
     host,
     scanning,
     message,
+    normalClose,
     metrics: lastMetrics,
     limits,
     guarded: session?.guarded,
@@ -644,9 +669,11 @@ window.pinFile = (kind, value) => {
   else if (kind === 'error') toast(value)
   else if (kind === 'saved') toast('文件已保存')
 }
-function endLink(reason) {
-  if (!sim && (armed || enabling() || session?.phase === 'stopping'))
+function endLink(reason, expected = false) {
+  normalClose = expected
+  if (!sim && (armed || enablingRequested || session?.phase === 'stopping'))
     reason += '。未确认停止，请核对设备'
+  enablingRequested = false
   ++attempt
   if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
   session?.close()
@@ -667,6 +694,7 @@ function endLink(reason) {
 }
 function demo(k) {
   if (!Object.hasOwn(demos, k)) return
+  enablingRequested = false
   ++attempt
   if (session?.connectedAt != null) lastMetrics = { ...session.metrics }
   session?.close()
@@ -714,6 +742,7 @@ function connect(mac) {
   busy = true
   actual.fill(null)
   trace = new Trace(channels, false)
+  normalClose = false
   message = '正在连接并读取引脚能力…'
   session = new Session((frame) => host.send(seq, frame), {
     ready(name, available) {
@@ -735,6 +764,7 @@ function connect(mac) {
       toast('板卡已连接，输出已锁定')
     },
     armed(v) {
+      enablingRequested = false
       armed = v
       busy = false
       if (!v) trace.end()
@@ -742,7 +772,7 @@ function connect(mac) {
         channels.forEach((c, i) => {
           if (output(c)) actual[i] = null
         })
-      if (!v && disconnectAfterStop) return endLink('板端已确认停止，连接已断开')
+      if (!v && disconnectAfterStop) return endLink('板端已确认停止，连接已断开', true)
       render()
       toast(v ? '已启用，调节后才会下发' : '板端已确认停止')
     },
@@ -890,6 +920,15 @@ function action(cmd) {
     case 'reset':
       scene?.reset()
       break
+    case 'tuneStick':
+      tuneStick()
+      break
+    case 'resetStick': {
+      const form = $('#tuning')
+      Object.entries(settings()).forEach(([k, v]) => (form.elements[k].value = v))
+      previewTuning(form)
+      break
+    }
     case 'fine':
     case 'stick':
       mode = a
@@ -951,6 +990,7 @@ function action(cmd) {
       if (!editable() || sim || conflicted()) return
       close()
       busy = true
+      enablingRequested = true
       session?.arm()
       render()
       break
@@ -1063,10 +1103,10 @@ function action(cmd) {
         stop()
         break
       }
-      endLink('已断开连接')
+      endLink('已断开连接', true)
       break
     case 'cancel':
-      endLink('已断开连接')
+      endLink('已断开连接', true)
       break
     case 'demo':
       demo(arg)
@@ -1083,10 +1123,13 @@ document.addEventListener('input', (e) => {
   const t = e.target
   if (t.hasAttribute('data-index')) setValue(+t.dataset.index, t.valueAsNumber)
   if (t.id === 'rate') {
-    speed = +t.value
-    $('#speed').textContent = '速度 ' + speed + '°/s'
+    tuning.speed = +t.value
+    $('#speed').textContent = '速度 ' + tuning.speed + '°/s'
   }
   if (t.id === 'addr') addr = t.value
+})
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'rate') save('joystick.' + key(), tuning)
 })
 window.pinBack = () => {
   if ($('#overlay').childElementCount) close()
@@ -1096,6 +1139,8 @@ window.pinBack = () => {
   return true
 }
 window.pinPause = () => {
+  if ($('#token')) $('#token').value = ''
+  token = ''
   releaseStick()
   if (!sim && session) endLink('已转入后台，连接已关闭')
   if (scanning) {
@@ -1132,7 +1177,13 @@ let lastSample = 0
 setInterval(() => {
   const now = performance.now()
   if (joy) {
-    const d = stickDelta(joy.x, joy.y, speed, Math.min((now - joy.time) / 1000, 0.075))
+    const d = stickDelta(
+      joy.x,
+      joy.y,
+      tuning.speed,
+      Math.min((now - joy.time) / 1000, 0.075),
+      tuning,
+    )
     joy.time = now
     templates[id].stick.forEach((i, j) => {
       const c = channels[i]

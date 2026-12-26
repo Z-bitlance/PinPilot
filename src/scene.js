@@ -427,7 +427,7 @@ export function mountScene(el, id, channels, initial, select) {
           .sort((a, b) => a.x - b.x)
           .forEach((anchor, i) => {
             anchor.bx = (w * (i + 0.5)) / row.length
-            anchor.by = index ? h - 55 : 75
+            anchor.by = index ? h - 69 : 75
           })
       }
     }

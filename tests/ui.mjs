@@ -29,7 +29,8 @@ try {
       true,
       n + ' horizontal overflow',
     )
-    await page.screenshot({ path: 'build/screens/' + n + '.png' })
+    // Allow slow software rasterization without relaxing the UI action deadlines.
+    await page.screenshot({ path: 'build/screens/' + n + '.png', timeout: 25000 })
   }
   await page.waitForSelector('#view canvas')
   await shoot('arm')
@@ -83,12 +84,21 @@ try {
   await act('stick')
   await act('theme')
   await shoot('stick')
+  await act('tuneStick')
+  await page.selectOption('#tuning [name=curve]', 'fine')
+  await page.selectOption('#tuning [name=axis]', 'x')
+  await page.locator('#tuning [name=dead]').press('ArrowRight')
+  assert.equal(await text('#deadLabel'), '11%')
+  await shoot('tuning')
+  await page.click('#tuning button[type=submit]')
+  assert.match(await text('[data-act=tuneStick]'), /仅 X · 精细/)
   const b = await page.locator('.pad').boundingBox()
   await page.mouse.move(b.x + b.width * 0.8, b.y + b.height * 0.6)
   await page.mouse.down()
   await page.waitForTimeout(500)
   await page.mouse.up()
   assert.notEqual(await text('#val0'), '90°')
+  assert.equal(await text('#val1'), '90°')
   const held = await text('#val0')
   await page.waitForTimeout(220)
   assert.equal(await text('#val0'), held)
@@ -208,6 +218,14 @@ try {
   await page.locator('.tag').last().click()
   assert.match(await text('section'), /GPIO/)
   await act('close')
+  await act('map')
+  for (let n = 5; n < 8; n++) {
+    await act('new')
+    await page.click('#editor button[type=submit]')
+  }
+  await act('console')
+  assert.equal(await page.locator('.tag:visible').count(), 8)
+  await shoot('eight')
   await act('device')
   await act('demo:S3')
   await act('map')

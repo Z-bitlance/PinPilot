@@ -242,8 +242,7 @@ main {
   z-index: 8;
   border-radius: 0;
 }
-.popstop,
-.floating {
+.popstop {
   position: fixed;
   bottom: calc(var(--tab) + 8px);
   right: 15px;
@@ -1499,9 +1498,6 @@ section .actions button:not(.primary, .danger) {
   section {
     max-height: 96vh;
   }
-  .floating {
-    bottom: 12px;
-  }
 }
 @media (max-height: 630px) and (orientation: portrait),
   (min-width: 600px) and (max-height: 370px) and (orientation: landscape) {
@@ -1540,4 +1536,87 @@ section .actions button:not(.primary, .danger) {
 }
 #boardLimit:not(:empty) {
   margin-top: 8px;
+}
+.stickInfo {
+  width: 36%;
+}
+.stickInfo label {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.stickInfo button {
+  font-size: 12px;
+  color: var(--blue);
+  background: var(--soft);
+  border-radius: 10px;
+  min-height: 30px;
+  width: 100%;
+  gap: 4px;
+  white-space: nowrap;
+}
+.stickInfo small {
+  margin-top: 5px;
+}
+.stickInfo input {
+  margin-top: 0;
+}
+.pad.axis-x,
+.pad.axis-y {
+  position: relative;
+}
+.pad.axis-x::before,
+.pad.axis-y::before {
+  content: '';
+  position: absolute;
+  width: 82%;
+  height: 3px;
+  background: var(--blue);
+  opacity: 0.43;
+  border-radius: 6px;
+}
+.pad.axis-y::before {
+  transform: rotate(90deg);
+}
+.knob {
+  position: relative;
+}
+.curveRow {
+  display: flex;
+  align-items: center;
+  border-radius: 14px;
+  background: var(--faint);
+  padding: 11px 13px;
+  gap: 14px;
+  margin-top: 15px;
+}
+.curveRow svg {
+  width: 44%;
+}
+.curveRow small {
+  margin-top: 4px;
+}
+#tuning b {
+  float: right;
+  color: var(--blue);
+}
+@media (max-height: 480px) {
+  .stickInfo label {
+    font-size: 12px;
+    margin-top: 2px;
+  }
+  .stickInfo b {
+    font-size: 17px;
+  }
+}
+
+.console:has(.tag:nth-of-type(5)) .hero:not(.full) {
+  min-height: 224px;
+}
+
+nav .navStop {
+  border-radius: 14px;
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: 11px;
 }

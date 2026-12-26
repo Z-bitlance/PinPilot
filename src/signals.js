@@ -21,11 +21,15 @@ export function translate(c, value) {
   if (!Number.isInteger(value) || value < c.min || value > c.max) throw Error('数值超出范围')
   return c.reverse ? c.max + c.min - value : value
 }
-export function stickDelta(x, y, speed, dt) {
+export function stickDelta(x, y, speed, dt, { dead = 10, curve = 'normal', axis = 'xy' } = {}) {
+  if (axis === 'y') x = 0
+  if (axis === 'x') y = 0
   const length = Math.hypot(x, y)
-  if (length < 0.1) return [0, 0]
-  const k = (((Math.min(length, 1) - 0.1) / 0.9) * speed * dt) / length
-  return [x * k, -y * k]
+  const zero = clamp(dead, 0, 35) / 100
+  if (length <= zero) return [0, 0]
+  const amount = (Math.min(length, 1) - zero) / (1 - zero)
+  const k = ((curve === 'fine' ? amount * amount : amount) * speed * dt) / length
+  return [x * k, y === 0 ? 0 : -y * k]
 }
 
 // Local bounds define the reversal pivot. Constrain the physical side first,
