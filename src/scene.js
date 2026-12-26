@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { clamp, palette } from './core.js'
+import { clamp, palette } from './signals.js'
+import { orbit, projectAxes } from './orbit.js'
+import { schematic } from './schematic.js'
 
 const rad = Math.PI / 180
 const steel = 0xadbcd0,
@@ -276,12 +278,13 @@ function bench(k, root, list) {
     for (const x of [-1, 1])
       cyl(root, steel, x * 1.62, 0.42, s * 0.9, 0.078, 0.074, 0.078, false, 6)
   const points = list.map((c, i) => {
-    const n = Math.min(4, list.length),
+    const columns = Math.ceil(list.length / (list.length > 4 ? 2 : 1)),
+      n = i < columns ? columns : list.length - columns,
       p = group(
         root,
-        ((i % n) - (n - 1) / 2) * 0.818,
+        ((i % columns) - (n - 1) / 2) * 0.818,
         0.43,
-        list.length > 4 ? (i > 3 ? 0.48 : -0.48) : 0,
+        list.length > 4 ? (i >= columns ? 0.48 : -0.48) : 0,
       )
     box(p, rubber, 0, 0.06, 0, 0.66, 0.152, 0.72, 0.053)
     for (let j = 0; j < 5; j++)
@@ -308,10 +311,16 @@ let renderer
 export function mountScene(el, id, channels, initial, select) {
   if (!renderer) {
     try {
-      renderer = new T.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'low-power' })
+      const element = document.createElement('canvas')
+      const context = element.getContext('webgl2', {
+        alpha: true,
+        antialias: true,
+        powerPreference: 'low-power',
+      })
+      if (!context) return schematic(el, id, channels, initial)
+      renderer = new T.WebGLRenderer({ canvas: element, context, alpha: true })
     } catch {
-      el.innerHTML = '<span class="no3d">当前环境未启用 WebGL 2<br>仍可使用下方控件</span>'
-      return { update() {}, reset() {}, destroy() {} }
+      return schematic(el, id, channels, initial)
     }
   }
   const canvas = renderer.domElement
@@ -341,19 +350,18 @@ export function mountScene(el, id, channels, initial, select) {
     if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox()
     meshes.push(obj)
   })
-  let az,
-    alt,
-    zoom,
-    drag,
-    frame,
+  let frame,
     values = initial,
     dead = false
   const target = new T.Vector3(...model.center)
-  const labels = model.points.slice(0, Math.min(3, channels.length)).map((_, i) => {
+  const controls = orbit(canvas, id, schedule)
+  let axis = el.parentElement.querySelector('.axis')
+  const labels = model.points.slice(0, channels.length).map((_, i) => {
     const b = document.createElement('button')
     b.className = 'tag'
     b.style.setProperty('--color', palette[i])
     b.innerHTML = '<i></i>GPIO ' + channels[i].pin
+    b.setAttribute('aria-label', channels[i].label + ' · GPIO ' + channels[i].pin)
     b.onclick = () => select(i)
     el.append(b)
     return b
@@ -363,14 +371,18 @@ export function mountScene(el, id, channels, initial, select) {
     const w = el.clientWidth,
       h = el.clientHeight
     if (!w || !h || dead) return
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
-    renderer.setSize(w, h, false)
+    const { az, alt, zoom } = controls.view
+    const dpr = Math.min(devicePixelRatio || 1, 2)
+    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr)
+    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr))
+      renderer.setSize(w, h, false)
     camera.position
       .set(Math.sin(az) * Math.cos(alt), Math.sin(alt), Math.cos(az) * Math.cos(alt))
       .multiplyScalar(10)
       .add(target)
     camera.lookAt(target)
     camera.updateMatrixWorld()
+    projectAxes(axis, camera.matrixWorldInverse.elements)
     model.pose(values)
     // Project the moving parts, excluding the infinite floor and shadows.
     body.updateMatrixWorld(true)
@@ -400,80 +412,99 @@ export function mountScene(el, id, channels, initial, select) {
     camera.updateProjectionMatrix()
     renderer.render(scene, camera)
     const used = []
-    labels.forEach((b, i) => {
+    const anchors = labels.map((b, i) => {
       const pt = model.points[i].getWorldPosition(new T.Vector3()).project(camera)
       const x = ((pt.x + 1) * w) / 2,
         y = ((1 - pt.y) * h) / 2
-      let dx =
-          (i === 0 ? 1 : i === 1 || id === 'arm' ? -1 : 1) *
-          clamp(w * (i === 0 ? 0.25 : 0.215), 49, 98),
-        dy = i === 0 ? -4 : i === 1 ? -11 : 6
-      if ((x + dx > w - 38 || x + dx < 38) && Math.min(x, w - x) < 73) dx = -dx
-      const bx = clamp(x + dx, 37, w - 37)
-      let by = clamp(y + dy, 64, h - 22)
-      for (const [u, v] of used)
-        if (Math.abs(u - bx) < 70 && Math.abs(v - by) < 30) by += by > h / 2 ? -31 : 31
-      used.push([bx, by])
+      return { b, i, x, y }
+    })
+    // Layout the bench labels in two rows sorted by projected position.
+    if (id === 'bench') {
+      anchors.sort((a, b) => a.y - b.y)
+      const split = Math.ceil(anchors.length / 2)
+      for (const [index, row] of [anchors.slice(0, split), anchors.slice(split)].entries()) {
+        row
+          .sort((a, b) => a.x - b.x)
+          .forEach((anchor, i) => {
+            anchor.bx = (w * (i + 0.5)) / row.length
+            anchor.by = index ? h - 55 : 75
+          })
+      }
+    }
+    anchors.forEach(({ b, i, x, y, bx, by }) => {
+      if (id !== 'bench') {
+        let dx =
+            (i === 0 ? 1 : i === 1 || id === 'arm' ? -1 : 1) *
+            clamp(w * (i === 0 ? 0.25 : 0.215), 49, 98),
+          dy = i === 0 ? -4 : i === 1 ? -11 : 6
+        if ((x + dx > w - 38 || x + dx < 38) && Math.min(x, w - x) < 73) dx = -dx
+        bx = clamp(x + dx, 37, w - 37)
+        by = clamp(y + dy, 69, h - 22)
+        for (const [u, v] of used)
+          if (Math.abs(u - bx) < 70 && Math.abs(v - by) < 30) by += by > h / 2 ? -31 : 31
+        if ((bx < 82 || bx > w - 82) && by > h - 56) by = h - 56
+        used.push([bx, by])
+      }
       b.style.left = bx + 'px'
       b.style.top = by + 'px'
       const line = b.firstChild
       line.style.width = Math.hypot(x - bx, y - by) + 'px'
       line.style.transform = 'rotate(' + Math.atan2(y - by, x - bx) + 'rad)'
-      b.hidden =
-        x < 0 || y < 0 || x > w || y > h || !!drag || (id === 'bench' && channels.length > 4)
+      b.hidden = x < 0 || y < 0 || x > w || y > h || controls.moving
     })
   }
   function schedule() {
     if (!frame && !dead) frame = requestAnimationFrame(render)
   }
-  function reset() {
-    az = id === 'bench' ? 0.27 : 0.51
-    alt = id === 'bench' ? 0.69 : 0.34
-    zoom = 1
-    schedule()
-  }
-  canvas.onpointerdown = (e) => {
-    drag = [e.clientX, e.clientY, az, alt]
-    canvas.setPointerCapture(e.pointerId)
-  }
-  canvas.onpointermove = (e) => {
-    if (!drag) return
-    az = drag[2] - (e.clientX - drag[0]) * 0.012
-    alt = clamp(drag[3] + (e.clientY - drag[1]) * 0.008, 0.07, 1.35)
-    schedule()
-  }
-  canvas.onlostpointercapture =
-    canvas.onpointercancel =
-    canvas.onpointerup =
-      () => {
-        drag = null
-        schedule()
-      }
-  canvas.onwheel = (e) => {
-    e.preventDefault()
-    zoom = clamp(zoom - e.deltaY * 0.001, 0.65, 1.7)
-    schedule()
-  }
-  canvas.ondblclick = reset
   const ob = new ResizeObserver(schedule)
   ob.observe(el)
-  reset()
+  schedule()
+  let fallback
+  function onLost() {
+    if (dead) return
+    release()
+    renderer.dispose()
+    renderer = null
+    fallback = schematic(el, id, channels, values)
+  }
+  canvas.addEventListener('webglcontextlost', onLost)
+  function release() {
+    dead = true
+    canvas.removeEventListener('webglcontextlost', onLost)
+    controls.destroy()
+    ob.disconnect()
+    cancelAnimationFrame(frame)
+    const assets = new Set()
+    scene.traverse((m) => {
+      if (m.geometry) assets.add(m.geometry)
+      if (m.material) assets.add(m.material)
+      if (m.material?.map) assets.add(m.material.map)
+    })
+    assets.forEach((item) => item.dispose())
+    renderer.renderLists.dispose()
+  }
   return {
-    reset,
+    channels,
+    attach(next) {
+      if (fallback) return fallback.attach(next)
+      controls.cancel()
+      ob.disconnect()
+      el = next
+      el.replaceChildren(canvas, ...labels)
+      axis = el.parentElement.querySelector('.axis')
+      ob.observe(el)
+      schedule()
+    },
+    reset: controls.reset,
     update(next) {
+      if (fallback) return fallback.update(next)
+      if (values.every((v, i) => v === next[i])) return
       values = next
       schedule()
     },
     destroy() {
-      dead = true
-      ob.disconnect()
-      cancelAnimationFrame(frame)
-      scene.traverse((m) => {
-        m.geometry?.dispose()
-        m.material?.map?.dispose()
-        m.material?.dispose()
-      })
-      renderer.renderLists.dispose()
+      if (fallback) fallback.destroy()
+      else release()
     },
   }
 }

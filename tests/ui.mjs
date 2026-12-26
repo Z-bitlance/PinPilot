@@ -33,6 +33,45 @@ try {
   }
   await page.waitForSelector('#view canvas')
   await shoot('arm')
+  // Model orbit, pinch and reattachment must not change an output.
+  const axis = () => page.locator('.axis line').first().getAttribute('x2')
+  const initialAxis = await axis()
+  const node = await page.locator('#view canvas').elementHandle()
+  await node.press('ArrowRight')
+  await page.waitForTimeout(140)
+  const movedAxis = await axis()
+  assert.notEqual(movedAxis, initialAxis)
+  await act('stick')
+  await page.waitForTimeout(160)
+  assert.equal(await axis(), movedAxis)
+  assert.equal(await node.evaluate((n) => n === document.querySelector('#view canvas')), true)
+  await act('fine')
+  await act('reset')
+  await page.waitForTimeout(300)
+  assert.equal(await axis(), initialAxis)
+  const cdp = await page.context().newCDPSession(page)
+  const zoomMetric = () =>
+    page
+      .locator('.tag')
+      .nth(2)
+      .evaluate((n) => n.style.top)
+  const before = await zoomMetric()
+  const touch = (type, coords) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: coords.map((x, id) => ({ x, y: 222, id })),
+    })
+  await touch('touchStart', [161, 223])
+  await touch('touchMove', [154, 230])
+  await touch('touchMove', [145, 239])
+  await touch('touchEnd', [])
+  await page.waitForTimeout(220)
+  assert.notEqual(await zoomMetric(), before)
+  await act('expand')
+  assert.equal(await page.locator('.hero.full').count(), 1)
+  await act('expand')
+  await act('reset')
+  assert.equal(await text('#val0'), '90°')
   await act('add:0')
   assert.equal(await text('#val0'), '91°')
   await act('number:0')
@@ -165,6 +204,10 @@ try {
   assert.equal(await page.locator('.list .choice').count(), 5)
   await act('console')
   await shoot('bench')
+  assert.equal(await page.locator('.tag:visible').count(), 5)
+  await page.locator('.tag').last().click()
+  assert.match(await text('section'), /GPIO/)
+  await act('close')
   await act('device')
   await act('demo:S3')
   await act('map')
@@ -202,6 +245,35 @@ try {
   await shoot('small')
   await page.setViewportSize({ width: 1180, height: 780 })
   await shoot('wide')
+  for (const [width, height] of [
+    [844, 390],
+    [667, 340],
+    [320, 578],
+  ]) {
+    await page.setViewportSize({ width, height })
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await shoot('compact-' + width)
+    const stop = await page.locator('[data-act="stop"]').first().boundingBox()
+    assert.ok(stop.y >= 0 && stop.y + stop.height <= height, 'stop must stay in view')
+  }
+  await page.setViewportSize({ width: 360, height: 735 })
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      return kind === 'webgl2' ? null : original.call(this, kind, ...args)
+    }
+  })
+  await page.reload()
+  await page.waitForSelector('#view .schematic')
+  await shoot('flat')
+  await act('add:0')
+  assert.equal(await text('.schematic button:first-of-type b'), '91°')
+  await page.locator('.schematic button').first().click()
+  assert.match(await text('section'), /GPIO 4/)
+  await act('close')
+  await act('templates')
+  await act('tpl:bench')
+  await shoot('flat-bench')
   assert.deepEqual(errors, [])
   console.log('UI checks passed. Screenshots in build/screens')
 } finally {

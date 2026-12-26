@@ -989,7 +989,7 @@ section .actions button:not(.primary, .danger) {
   -webkit-user-select: text;
   resize: vertical;
 }
-.hardware .workArea > .actions {
+.workArea > .actions {
   position: sticky;
   bottom: calc(var(--tab) + env(safe-area-inset-bottom) + 6px);
   z-index: 3;
@@ -1315,4 +1315,215 @@ section .actions button:not(.primary, .danger) {
 }
 .proposed small {
   margin-top: 3px;
+}
+.hero.flat .origin,
+.hero.flat .axis {
+  display: none;
+}
+.hero.flat {
+  background-color: var(--hero);
+  background-image:
+    linear-gradient(#8597ae16 1px, transparent 1px),
+    linear-gradient(90deg, #8597ae16 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+#view:has(.schematic) {
+  touch-action: pan-y;
+  cursor: default;
+}
+.schematic {
+  position: absolute;
+  inset: 64px 15px 14px;
+  display: grid;
+  grid-template-columns: 1.16fr 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.schematic svg {
+  width: 100%;
+  max-height: 100%;
+}
+.schematic > div {
+  display: grid;
+  gap: 7px;
+}
+.schematic.tiles {
+  display: flex;
+}
+.schematic.tiles > div {
+  width: 100%;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.schematic button {
+  position: relative;
+  justify-content: space-between;
+  overflow: hidden;
+  background: var(--glass);
+  border-radius: 9px;
+  padding: 7px 9px 10px;
+  font-size: 12px;
+  height: clamp(30px, 4.5vh, 44px);
+}
+.schematic button i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  background: var(--color);
+}
+.schematic b {
+  color: var(--color);
+}
+@media (max-width: 359px) {
+  .schematic {
+    inset: 60px 9px 10px;
+  }
+  .schematic button {
+    font-size: 11px;
+    padding: 6px 7px;
+  }
+}
+#overlay section {
+  outline: 0;
+  overscroll-behavior: contain;
+}
+.schematic button i {
+  border-radius: 2px;
+}
+@media (max-height: 630px) and (orientation: portrait) {
+  :root {
+    --tab: 56px;
+    --gap: 9px;
+  }
+  header {
+    height: 50px;
+  }
+  .hero:not(.full) {
+    height: 202px;
+  }
+  .segment {
+    height: 38px;
+  }
+  .ctrl {
+    padding: 7px 0 2px;
+  }
+}
+@media (min-width: 600px) and (max-height: 510px) and (orientation: landscape) {
+  :root {
+    --tab: 0px;
+    --gap: 9px;
+    --pad: 12px;
+  }
+  #root {
+    padding-left: 78px;
+    max-width: 1080px;
+  }
+  header {
+    height: 49px;
+  }
+  .brand {
+    font-size: 20px;
+  }
+  nav {
+    inset: 9px auto 9px 9px;
+    width: 57px;
+    flex-direction: column;
+    height: auto;
+    max-height: 340px;
+    border-radius: 21px;
+    margin: auto 0;
+    padding: 8px 0;
+  }
+  nav button {
+    gap: 2px;
+  }
+  .console {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(284px, 50%);
+    gap: 12px;
+    margin: 2px auto;
+  }
+  .hero:not(.full),
+  .console:has(.pad) .hero:not(.full),
+  .hardware .hero:not(.full) {
+    height: calc(100vh - 65px);
+    min-height: 220px;
+    max-height: 410px;
+  }
+  .topArea {
+    position: sticky;
+    top: 7px;
+    align-self: start;
+  }
+  .workArea {
+    margin-top: 0;
+  }
+  .controls {
+    padding: 0 12px;
+  }
+  .ctrl,
+  .hardware .ctrl {
+    padding: 6px 0 3px;
+  }
+  .segment {
+    height: 38px;
+  }
+  .actions button {
+    min-height: 40px;
+    font-size: 13px;
+  }
+  .label {
+    gap: 5px;
+  }
+  .label strong {
+    font-size: 13px;
+    max-width: 13vw;
+  }
+  .step button:nth-child(2) {
+    width: 51px;
+  }
+  .stickPanel {
+    padding: 7px 0;
+  }
+  .pad {
+    width: min(40vh, 158px);
+  }
+  .modeltitle {
+    top: 11px;
+    left: 14px;
+  }
+  .modeltitle button {
+    font-size: 17px;
+  }
+  section {
+    max-height: 96vh;
+  }
+  .floating {
+    bottom: 12px;
+  }
+}
+@media (max-height: 630px) and (orientation: portrait),
+  (min-width: 600px) and (max-height: 370px) and (orientation: landscape) {
+  .ctrl input[type='range'] {
+    height: 23px;
+    margin-top: 0;
+  }
+  .controls .ctrl:not(.monitor, .sensor) {
+    padding: 5px 0 2px;
+  }
+  .workArea {
+    gap: 7px;
+  }
+  .workArea > .actions button {
+    min-height: 39px;
+  }
+}
+@media (max-height: 630px) and (orientation: portrait) {
+  .console:not(:has(.pad)) .hero:not(.full) {
+    height: clamp(163px, calc(100vh - 402px), 211px);
+  }
+  .console:not(:has(.pad)) .hero.flat:not(.full) {
+    height: 219px;
+  }
 }

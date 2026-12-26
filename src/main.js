@@ -18,6 +18,7 @@ import { Trace } from './trace.js'
 import { scope, plot, bindScope } from './scope.js'
 import { profileUI } from './profile-ui.js'
 import { saveFile } from './files.js'
+import { axes } from './orbit.js'
 import { mountScene } from './scene.js'
 
 const $ = (s) => document.querySelector(s)
@@ -71,7 +72,8 @@ let sim = true,
   attempt = 0,
   devices = [],
   scanning = false
-let notice,
+let focusBeforeSheet,
+  notice,
   connectingTimer,
   disconnectAfterStop = false
 const active = () => sim || session?.phase === 'locked' || session?.phase === 'armed'
@@ -135,12 +137,14 @@ function simulate(t) {
   })
 }
 function sheet(title, html) {
+  if (!$('#overlay').childElementCount) focusBeforeSheet = document.activeElement
   releaseStick()
   $('#overlay').innerHTML =
-    `<div class="shade" data-act="dismiss"></div><section role="dialog" aria-modal="true"><div class="sheetTop"><h2>${title}</h2>${!sim && armed ? stopButton() : ''}${round('close', '关闭')}</div>${html}</section>`
+    `<div class="shade" data-act="dismiss"></div><section role="dialog" aria-modal="true" aria-labelledby="dialogTitle" tabindex="-1"><div class="sheetTop"><h2 id="dialogTitle">${title}</h2>${!sim && (armed || enabling()) ? stopButton() : ''}${round('close', '关闭')}</div>${html}</section>`
   $('#root').inert = true
   const bar = $('.sheetTop'),
     dialog = $('#overlay section')
+  dialog.focus({ preventScroll: true })
   let start
   bar.onpointerdown = (e) => {
     if (e.target.closest('button')) return
@@ -159,6 +163,8 @@ function sheet(title, html) {
 function close() {
   $('#root').inert = false
   $('#overlay').replaceChildren()
+  focusBeforeSheet?.focus({ preventScroll: true })
+  focusBeforeSheet = null
 }
 function cancelScan() {
   if (!scanning) return
@@ -179,8 +185,10 @@ function go(next) {
 }
 function render() {
   releaseStick()
-  scene?.destroy()
-  scene = null
+  if (page !== 'console' || scene?.channels !== channels) {
+    scene?.destroy()
+    scene = null
+  }
   document.documentElement.dataset.theme = theme
   document.body.classList.toggle('hardware', !sim)
   host?.theme(theme === 'dark')
@@ -206,15 +214,18 @@ function render() {
       ${round(theme === 'dark' ? 'sun' : 'moon', theme === 'dark' ? '切换到轻盈模式' : '切换到工业模式', 'theme')}
     </header>
     <main class="${page}">${{ console: controls, wave: () => scope(trace), map: mapping, device: connections }[page]()}</main>
-    ${page !== 'console' && armed && !sim ? '<button class="floating danger" data-act="stop">' + icon('stop', 15) + '停止输出</button>' : ''}
+    ${page !== 'console' && (armed || enabling()) && !sim ? '<button class="floating danger" data-act="stop">' + icon('stop', 15) + '停止输出</button>' : ''}
     <nav>${Object.entries(tabs)
       .map(
         ([k, v]) =>
-          `<button data-act="${k}" class="${k === page ? 'on' : ''}">${icon(k, 22)}${v}</button>`,
+          `<button data-act="${k}" class="${k === page ? 'on' : ''}" ${k === page ? 'aria-current="page"' : ''}>${icon(k, 22)}${v}</button>`,
       )
       .join('')}</nav>`
   if (page === 'console') {
-    scene = mountScene($('#view'), templates[id].model, channels, pose(), (i) => details(i))
+    if (scene) {
+      scene.attach($('#view'))
+      scene.update(pose())
+    } else scene = mountScene($('#view'), templates[id].model, channels, pose(), (i) => details(i))
     bindStick()
   } else if (page === 'wave') bindScope(trace)
   refresh()
@@ -256,8 +267,8 @@ function controls() {
     <div class="topright">${round(full ? 'close' : 'expand', full ? '收起' : '展开模型', 'expand')}</div>
     ${t.sense ? '<span id="noData" hidden></span>' : ''}
     <div class="origin">${round('cross', '重置视角', 'reset')}</div>
-    <div class="axis"><svg width="48" height="48" viewBox="0 0 48 48"><g stroke-width="1.8" stroke-linecap="round" fill="none"><path d="M19 28V10" stroke="#3875f5"/><path d="M19 28l16 6" stroke="#f26b55"/><path d="M19 28l-12 7" stroke="#1ab996"/></g><circle cx="19" cy="28" r="3" fill="currentColor"/><text x="16" y="8" fill="#3875f5">Y</text><text x="37" y="38" fill="#f26b55">X</text><text x="1" y="43" fill="#1ab996">Z</text></svg></div>
-    ${full && armed && outs.length ? '<button class="danger popstop" data-act="stop">停止输出</button>' : ''}
+    <div class="axis">${axes()}</div>
+    ${full && canStop && outs.length ? '<button class="danger popstop" data-act="stop">停止输出</button>' : ''}
    </article></div>
    <div class="workArea">
    ${t.stick ? `<div class="segment"><button data-act="fine" class="${stick ? '' : 'on'}">${icon('tune', 18)}精细调节</button><button data-act="stick" class="${stick ? 'on' : ''}">${icon('stick', 18)}摇杆控制</button></div>` : ''}
@@ -348,6 +359,7 @@ function refresh() {
     }
     if (sw) sw.setAttribute('aria-checked', !!v)
     if (r) {
+      r.setAttribute('aria-valuetext', format(c, v))
       if (r.valueAsNumber !== v) r.value = v
       r.style.setProperty('--pct', ((v - c.min) / (c.max - c.min)) * 100 + '%')
     }
