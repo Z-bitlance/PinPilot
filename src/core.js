@@ -1,4 +1,5 @@
 import { modes, translate } from './signals.js'
+import { checkScale } from './sensor.js'
 export { modes, clamp, palette, translate, stickDelta } from './signals.js'
 export { Session } from './session.js'
 
@@ -40,6 +41,17 @@ export const templates = {
       ['垂直俯仰', 'S', 100],
       ['补光亮度', 'P', 60],
       ['光敏输入', 'A'],
+    ],
+  },
+  sense: {
+    name: '传感云台',
+    detail: '只读双 ADC · 两点标定与姿态显示',
+    model: 'head',
+    sense: true,
+    required: 2,
+    roles: [
+      ['水平角', 'A'],
+      ['俯仰角', 'A'],
     ],
   },
   bench: {
@@ -93,6 +105,10 @@ export function matchPins(roles, caps, required = roles.length) {
   if (!best) throw Error('缺少互不冲突的引脚，请检查板端能力或选择 GPIO 实验台')
   return roles.flatMap((role, i) => (best.pins[i] === 100 ? [] : [{ ...role, pin: best.pins[i] }]))
 }
+function requiredCount(t) {
+  return t.flex ? 0 : (t.required ?? t.roles.filter(([, m]) => !modes[m].read).length)
+}
+
 export function project(id, caps) {
   if (!Object.hasOwn(templates, id)) throw Error('未知模板')
   const t = templates[id]
@@ -104,7 +120,7 @@ export function project(id, caps) {
     max: modes[mode].max,
     reverse: false,
   }))
-  const list = matchPins(roles, caps, t.flex ? 0 : roles.filter((x) => !modes[x.mode].read).length)
+  const list = matchPins(roles, caps, requiredCount(t))
   if (!list.length && t.flex && Object.keys(caps).length) {
     const pin = +Object.keys(caps)[0],
       mode = caps[pin][0]
@@ -143,9 +159,9 @@ export function validate(id, list, caps) {
     used = new Set()
   if (!Object.hasOwn(templates, id) || !Array.isArray(list) || !list.length || list.length > 8)
     throw Error('通道数需为 1 到 8')
-  if (!t.flex && list.length < t.roles.filter(([, m]) => !modes[m].read).length)
-    throw Error('缺少关节')
-  const remaining = t.roles.filter(([, m]) => modes[m].read).map(([, m]) => m)
+  const required = requiredCount(t)
+  if (list.length < required) throw Error('缺少模板必需的通道')
+  const remaining = t.roles.slice(required).map(([, m]) => m)
   for (const [i, channel] of list.entries()) {
     if (!channel || typeof channel !== 'object') throw Error('通道配置格式无效')
     const { pin, mode, label, min, max, start, reverse } = channel
@@ -158,10 +174,13 @@ export function validate(id, list, caps) {
       throw Error('该引脚不支持所选模式')
     if (used.has(pin)) throw Error('GPIO ' + pin + ' 已被占用')
     if (!t.flex) {
-      const required = t.roles.filter(([, m]) => !modes[m].read)
-      if (i < required.length ? required[i][1] !== mode : !remaining.includes(mode))
+      if (i < required ? t.roles[i][1] !== mode : !remaining.includes(mode))
         throw Error('模板信号不匹配')
-      if (modes[mode].read) remaining.splice(remaining.indexOf(mode), 1)
+      if (i >= required) remaining.splice(remaining.indexOf(mode), 1)
+    }
+    if (channel.scale !== undefined) {
+      if (!t.sense || mode !== 'A') throw Error('此通道不允许角度标定')
+      checkScale(channel.scale)
     }
     if (
       typeof mode !== 'string' ||
@@ -208,15 +227,20 @@ export function importProject(text, board, id, caps) {
     !Array.isArray(data.channels)
   )
     throw Error('版本、板卡或模板不匹配')
-  const cleaned = data.channels.map(({ pin, mode, label, min, max, start, reverse }) => ({
-    pin,
-    mode,
-    label,
-    min,
-    max,
-    start,
-    reverse,
-  }))
+  const cleaned = data.channels.map((c) => {
+    if (!c || typeof c !== 'object') throw Error('通道配置格式无效')
+    const { pin, mode, label, min, max, start, reverse, scale } = c
+    return {
+      pin,
+      mode,
+      label,
+      min,
+      max,
+      start,
+      reverse,
+      ...(scale === undefined ? {} : { scale }),
+    }
+  })
   return validate(id, cleaned, caps)
 }
 export function candidates(channels, caps, index, flex) {

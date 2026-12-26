@@ -64,6 +64,10 @@ export class Trace {
   gap(i) {
     return modes[this.channels[i].mode].read ? this.maxGap : Infinity
   }
+  stale(i) {
+    const last = this.series[i].at(-1)
+    return last?.wire == null || this.now() - last.t > this.gap(i)
+  }
   reading(i, { data, time }) {
     const points = data[i]
     for (let p = points.length - 1; p >= 0; p--) {

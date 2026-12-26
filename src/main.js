@@ -14,6 +14,7 @@ import {
   Session,
 } from './core.js'
 import { icon, logo } from './icons.js'
+import { angle, poseValues, sensorRow, calibrationForm, fullScale } from './sensor.js'
 import { Trace } from './trace.js'
 import { scope, plot, bindScope } from './scope.js'
 import { saveFile } from './files.js'
@@ -37,8 +38,10 @@ const load = (k) => {
 const save = (k, v) => {
   try {
     localStorage.setItem('pp1.' + k, JSON.stringify(v))
+    return true
   } catch {
-    toast('本机存储不可用')
+    toast('本机存储不可用，未保存')
+    return false
   }
 }
 let board = Object.hasOwn(demos, load('board')) ? load('board') : 'C3',
@@ -79,6 +82,8 @@ const key = () =>
     '.',
   )
 const output = (c) => !modes[c.mode].read
+const pose = () => poseValues(templates[id], channels, values, actual)
+const receiving = () => templates[id].flex || templates[id].sense
 const enabling = () => !sim && !armed && busy && session?.phase === 'locked'
 const stopButton = () =>
   '<button class="danger quickStop" type="button" data-act="stop">' +
@@ -117,7 +122,10 @@ function simulate(t) {
   channels.forEach((c, i) => {
     if (c.mode === 'A')
       values[i] = Math.round(
-        32767 + 14600 * Math.sin(t / 815) + 5200 * Math.sin(t / 219) + noise() * 1600,
+        32767 +
+          14600 * Math.sin(t / (815 + i * 71) + i * 2) +
+          5200 * Math.sin(t / (219 + 33 * i)) +
+          noise() * 1600,
       )
     if (c.mode === 'I') values[i] = +(Math.sin(t / 870) > 0)
     if (!output(c)) {
@@ -206,7 +214,7 @@ function render() {
       )
       .join('')}</nav>`
   if (page === 'console') {
-    scene = mountScene($('#view'), templates[id].model, channels, [...values], (i) => details(i))
+    scene = mountScene($('#view'), templates[id].model, channels, pose(), (i) => details(i))
     bindStick()
   } else if (page === 'wave') bindScope(trace)
   refresh()
@@ -243,16 +251,17 @@ function controls() {
    <article class="hero ${full ? 'full' : ''}">
     <div id="view"></div>
     <div class="modeltitle"><button data-act="templates">${t.name}${icon('down', 17)}</button>
-      <small>${esc(boardName())} <span>·</span> ${t.flex ? channels.length + ' 路信号' : t.model === 'head' ? '2 轴 + PWM' : 'PWM 50 Hz'}</small>
+      <small>${esc(boardName())} <span>·</span> ${t.flex ? channels.length + ' 路信号' : t.sense ? '双 ADC · 只读' : t.model === 'head' ? '2 轴 + PWM' : 'PWM 50 Hz'}</small>
     </div>
     <div class="topright">${round(full ? 'close' : 'expand', full ? '收起' : '展开模型', 'expand')}</div>
+    ${t.sense ? '<span id="noData" hidden></span>' : ''}
     <div class="origin">${round('cross', '重置视角', 'reset')}</div>
     <div class="axis"><svg width="48" height="48" viewBox="0 0 48 48"><g stroke-width="1.8" stroke-linecap="round" fill="none"><path d="M19 28V10" stroke="#3875f5"/><path d="M19 28l16 6" stroke="#f26b55"/><path d="M19 28l-12 7" stroke="#1ab996"/></g><circle cx="19" cy="28" r="3" fill="currentColor"/><text x="16" y="8" fill="#3875f5">Y</text><text x="37" y="38" fill="#f26b55">X</text><text x="1" y="43" fill="#1ab996">Z</text></svg></div>
-    ${full && armed ? '<button class="danger popstop" data-act="stop">停止输出</button>' : ''}
+    ${full && armed && outs.length ? '<button class="danger popstop" data-act="stop">停止输出</button>' : ''}
    </article></div>
    <div class="workArea">
    ${t.stick ? `<div class="segment"><button data-act="fine" class="${stick ? '' : 'on'}">${icon('tune', 18)}精细调节</button><button data-act="stick" class="${stick ? 'on' : ''}">${icon('stick', 18)}摇杆控制</button></div>` : ''}
-   <article class="controls">${stick ? stickPanel() : ''}${channels.map((c, i) => ((t.flex || output(c)) && (!stick || !t.stick.includes(i)) ? row(c, i) : '')).join('')}</article>
+   <article class="controls">${stick ? stickPanel() : ''}${channels.map((c, i) => (t.sense ? sensorRow(c, i) : (t.flex || output(c)) && (!stick || !t.stick.includes(i)) ? row(c, i) : '')).join('')}</article>
     ${
       outs.length
         ? `<div class="actions">
@@ -260,7 +269,7 @@ function controls() {
     <button class="${canStop ? 'danger' : 'primary'}" data-act="${canStop ? 'stop' : 'arm'}" ${!active() ? 'disabled' : ''}>${icon(canStop ? 'stop' : 'play', 16)}${enabling() ? '取消启用' : busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
         : ''
     }
-    ${!sim ? `<p class="tip">${active() ? '模型显示指令角度，回执为板端设定值。' : '连接已断开，读数已失效。'}</p>` : ''}
+    ${t.sense ? '<button data-act="dual" class="sensorAction">' + icon('wave', 18) + '双通道对照</button><p class="tip">模型按两路 ADC 的标定值推算姿态。当前模板只采集输入，无输出指令。</p>' : !sim ? `<p class="tip">${!active() ? '连接已断开，读数已失效。' : t.flex ? '显示输入采样与板端设定，未下发的输出保持暗色。' : '模型显示映射后的指令角度，回执为板端设定值。'}</p>` : ''}
    </div>`
 }
 function stickPanel() {
@@ -310,11 +319,18 @@ function setValue(i, v) {
     actual[i] = next
     trace.record(i, next)
   }
-  scene?.update(values)
+  scene?.update(pose())
   refresh()
 }
 function refresh() {
   if (page === 'wave') return plot(trace)
+  const blank = $('#noData')
+  if (blank) {
+    const missing = actual.includes(null)
+    blank.hidden = !missing
+    blank.textContent = active() ? '等待两路 ADC 采样' : '连接已断开'
+    $('#view').classList.toggle('noData', missing)
+  }
   channels.forEach((c, i) => {
     const v = output(c) ? values[i] : actual[i]
     const val = $('#val' + i),
@@ -322,6 +338,14 @@ function refresh() {
       sw = $('#switch' + i),
       a = $('#ack' + i)
     if (val) val.textContent = format(c, v)
+    const sample = $('#sample' + i)
+    if (sample) sample.textContent = format(c, actual[i])
+    const sensor = $('#angle' + i)
+    if (sensor) {
+      const deg = angle(c, actual[i])
+      sensor.textContent = deg == null ? '—' : deg.toFixed(1) + '°'
+      $('#rail' + i).style.width = (deg ?? 0) / 1.8 + '%'
+    }
     if (sw) sw.setAttribute('aria-checked', !!v)
     if (r) {
       if (r.valueAsNumber !== v) r.value = v
@@ -338,7 +362,7 @@ function refresh() {
               ? '未下发'
               : '板端设定 ' + format(c, translate(c, actual[i]))
     const reading = $('#reading' + i)
-    if (reading) reading.textContent = format(c, actual[i])
+    if (reading) reading.textContent = format(c, actual[i] == null ? null : translate(c, actual[i]))
   })
   if (page === 'device' && !sim && session?.last != null) updateMetrics(session)
 }
@@ -361,7 +385,8 @@ function details(i) {
   sheet(
     esc(c.label),
     `<div class="route"><code>GPIO ${c.pin}</code> ${icon('right', 17)} ${m.protocol} ${icon('right', 17)} ${esc(c.label)}</div>
-    <p>${sim ? '模拟值' : output(c) ? '目标值' : '最近采样'}　<b>${format(c, output(c) ? v : actual[i])}</b></p>
+    <p>${sim ? '模拟值' : output(c) ? '目标值' : '最近采样'}　<b id="sample${output(c) ? 'Output' : i}">${format(c, output(c) ? v : actual[i])}</b></p>
+    ${templates[id].sense ? `<p>角度标定　${(c.scale ?? fullScale)[0]} → 0° · ${(c.scale ?? fullScale)[1]} → 180°</p><button class="wide primary" data-act="calibrate:${i}">两点标定</button>` : ''}
     ${output(c) ? `<p>映射输出　${format(c, raw)}${c.mode === 'S' ? ' · ' + (1100 + Math.floor((raw * 800) / 180)) + ' μs（名义脉宽）' : ''}</p><p>输出状态　${!active() ? '失效' : !armed ? '锁定' : actual[i] == null ? '未下发' : sim ? '模拟' : format(c, translate(c, actual[i])) + '（板端设定）'}</p>` : ''}
     ${c.mode === 'S' ? '<p>3D 姿态由指令推算，实际角度需要独立传感器确认。</p>' : ''}
     <div class="actions"><button data-act="signal:${i}">查看信号</button><button data-act="edit:${i}" class="primary">编辑映射</button></div>`,
@@ -446,6 +471,7 @@ function edit(i, preferred) {
     const other = channels.findIndex((c, j) => j !== i && c.pin === +e.pin.value)
     if (other >= 0) next[other] = { ...channels[other], pin: old.pin }
     next[i] = {
+      ...(old?.scale ? { scale: old.scale } : {}),
       label: e.label.value.trim(),
       pin: +e.pin.value,
       mode: m,
@@ -457,10 +483,23 @@ function edit(i, preferred) {
     storeProject(next)
   }
 }
+function calibrate(i) {
+  if (!allowEdit() || !templates[id].sense) return
+  sheet('两点标定', calibrationForm(channels[i], i))
+  refresh()
+  $('#calibration').onsubmit = (ev) => {
+    ev.preventDefault()
+    if (!allowEdit()) return
+    const f = ev.target.elements
+    const scale = [f.mark0.valueAsNumber, f.mark1.valueAsNumber]
+    storeProject(channels.map((c, j) => (j === i ? { ...c, scale } : c)))
+  }
+}
 function storeProject(next) {
   try {
-    init(validate(id, next, caps))
-    save(key(), next)
+    validate(id, next, caps)
+    if (!save(key(), next)) return
+    init(next)
     close()
     render()
     toast('已保存到本机')
@@ -631,10 +670,8 @@ function connect(mac) {
       if (i < 0) return
       trace.record(i, v, at)
       actual[i] = v
-      if (!output(c)) {
-        values[i] = v
-        if (id === 'bench') scene?.update(values)
-      }
+      if (!output(c)) values[i] = v
+      if (receiving()) scene?.update(pose())
       refresh()
     },
     error: endLink,
@@ -809,6 +846,7 @@ function action(cmd) {
       stop()
       break
     case 'arm':
+      if (!channels.some(output)) return
       if (sim) {
         armed = true
         actual = values.slice()
@@ -846,6 +884,22 @@ function action(cmd) {
       break
     case 'delete':
       if (allowEdit()) storeProject(channels.filter((_, j) => i !== j))
+      break
+    case 'calibrate':
+      calibrate(i)
+      break
+    case 'unscale':
+      fullScale.forEach((v, j) => ($('#calibration').elements['mark' + j].value = v))
+      break
+    case 'mark0':
+    case 'mark1':
+      if (actual[i] == null || trace.stale(i)) return toast('等待有效采样')
+      $('#calibration').elements[a].value = actual[i]
+      break
+    case 'dual':
+      trace.primary = 0
+      trace.compare = 1
+      go('wave')
       break
     case 'profile':
       sheet(
@@ -997,7 +1051,13 @@ document.addEventListener('visibilitychange', () => {
 })
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') window.pinBack()
-  if (e.key === ' ' && !e.repeat && !e.target.closest('input,select,button,textarea') && armed) {
+  if (
+    e.key === ' ' &&
+    !e.repeat &&
+    !e.target.closest('input,select,button,textarea') &&
+    armed &&
+    channels.some(output)
+  ) {
     e.preventDefault()
     stop()
   }
@@ -1020,8 +1080,16 @@ setInterval(() => {
   if (now - lastSample >= 96) {
     lastSample = now
     if (sim) simulate(now)
-    if (id === 'bench' && sim && channels.some((c) => !output(c))) scene?.update(values)
+    else if (session) {
+      channels.forEach((c, i) => {
+        if (!output(c) && actual[i] != null && trace.stale(i)) {
+          actual[i] = null
+          if (receiving()) scene?.update(pose())
+        }
+      })
+    }
+    if (receiving() && sim && channels.some((c) => !output(c))) scene?.update(pose())
     if (page === 'wave' && trace.frozen) return
-    if (page !== 'console' || id === 'bench') refresh()
+    if (page !== 'console' || receiving() || $('#overlay').childElementCount) refresh()
   }
 }, 25)

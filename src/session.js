@@ -105,6 +105,7 @@ export class Session {
   }
   arm() {
     if (this.phase !== 'locked' || this.wantArm) return
+    if (this.bindings && this.inputs.length === this.bindings.size) return
     this.wantArm = true
     this.tick()
   }

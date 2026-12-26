@@ -230,7 +230,7 @@ function arm(k, root) {
     height: 4.19,
   }
 }
-function head(k, root) {
+function head(k, root, list) {
   const { box, group, cyl, plate } = k,
     base = turntable(k, root, 0)
   for (const s of [-1, 1]) {
@@ -260,7 +260,7 @@ function head(k, root) {
     points: [group(base, 0, -0.25, 0.71), group(base, 0, 1.21, 0.98), light],
     pose: ([pan, tilt, power]) => {
       base.rotation.y = (pan - 120) * rad
-      camera.rotation.z = (tilt - 90) * rad * 0.75
+      camera.rotation.z = (tilt - 90) * rad * (list[0].mode === 'A' ? 1 : 0.75)
       light.material.emissive.setRGB(power / 135, power / 150, 0)
     },
     center: [0, 1.24, 0],
@@ -349,7 +349,7 @@ export function mountScene(el, id, channels, initial, select) {
     values = initial,
     dead = false
   const target = new T.Vector3(...model.center)
-  const labels = model.points.slice(0, 3).map((_, i) => {
+  const labels = model.points.slice(0, Math.min(3, channels.length)).map((_, i) => {
     const b = document.createElement('button')
     b.className = 'tag'
     b.style.setProperty('--color', palette[i])

@@ -1208,3 +1208,59 @@ section .actions button:not(.primary, .danger) {
     font-size: 13px;
   }
 }
+.sensor.ctrl {
+  padding: 16px 0 9px;
+}
+.sensor .line b {
+  font-size: 21px;
+  color: var(--color);
+}
+.sensor .line:last-child button {
+  font-size: 13px;
+  min-height: 36px;
+  color: var(--blue);
+}
+.scaleRail {
+  margin-top: 9px;
+  border-radius: 5px;
+  background: var(--rail);
+  height: 6px;
+  overflow: hidden;
+}
+.scaleRail div {
+  height: 100%;
+  border-radius: 5px;
+  background: var(--color);
+}
+.sampleField {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.sampleField button {
+  color: var(--blue);
+  white-space: nowrap;
+  font-size: 14px;
+  min-height: 42px;
+}
+.sensorAction {
+  color: var(--blue);
+  padding: 12px 6px;
+  background: var(--paper);
+  border-radius: 14px;
+}
+#noData {
+  font-size: 13px;
+  position: absolute;
+  left: 50%;
+  top: 52%;
+  transform: translate(-50%, -50%);
+  background: var(--glass);
+  padding: 9px 13px;
+  border-radius: 14px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#view.noData {
+  opacity: 0.22;
+}
