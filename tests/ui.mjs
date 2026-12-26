@@ -29,6 +29,22 @@ try {
       true,
       n + ' horizontal overflow',
     )
+    if (await page.locator('#view canvas').count()) {
+      const pixels = await page.locator('#view canvas').evaluate((canvas) => {
+        const sample = document.createElement('canvas')
+        sample.width = sample.height = 96
+        const ctx = sample.getContext('2d')
+        ctx.drawImage(canvas, 0, 0, 96, 96)
+        const rgba = ctx.getImageData(0, 0, 96, 96).data
+        // A grid, transparent shadows or HTML callouts alone do not qualify.
+        return {
+          solid: rgba.filter((v, i) => i % 4 === 3 && v > 210).length,
+          size: canvas.width * canvas.height,
+        }
+      })
+      assert.ok(pixels.solid > 95, n + ' model missing from the retained frame')
+      assert.ok(pixels.size <= 2048 * 1024, n + ' canvas exceeded pixel budget')
+    }
     // Allow slow software rasterization without relaxing the UI action deadlines.
     await page.screenshot({ path: 'build/screens/' + n + '.png', timeout: 25000 })
   }
@@ -293,6 +309,16 @@ try {
     const stop = await page.locator('[data-act="stop"]').first().boundingBox()
     assert.ok(stop.y >= 0 && stop.y + stop.height <= height, 'stop must stay in view')
   }
+  await act('expand')
+  await page.setViewportSize({ width: 1480, height: 900 })
+  await shoot('retained')
+  await page.locator('#view canvas').evaluate((canvas) => {
+    canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()
+  })
+  await page.waitForSelector('#view .schematic')
+  await act('expand')
+  await act('add:0')
+  assert.equal(await text('.schematic button:first-of-type b'), '91°')
   await page.setViewportSize({ width: 360, height: 735 })
   await page.addInitScript(() => {
     const original = HTMLCanvasElement.prototype.getContext

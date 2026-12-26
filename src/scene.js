@@ -307,14 +307,25 @@ function bench(k, root, list) {
   }
 }
 const models = { arm, head, bench }
+// Static devices draw only when the view or pose changes. Bound the retained
+// color buffer even in full-screen mode on high-density tablets.
+const MAX_PIXELS = 2048 * 1024
 let renderer
 export function mountScene(el, id, channels, initial, select) {
+  // A context can also be lost while its canvas is detached on another tab.
+  if (renderer?.getContext().isContextLost()) {
+    renderer.dispose()
+    renderer = null
+  }
   if (!renderer) {
     try {
       const element = document.createElement('canvas')
       const context = element.getContext('webgl2', {
         alpha: true,
         antialias: true,
+        // Some Android WebViews otherwise discard a still frame, leaving
+        // only the DOM labels visible until another draw (or indefinitely).
+        preserveDrawingBuffer: true,
         powerPreference: 'low-power',
       })
       if (!context) return schematic(el, id, channels, initial)
@@ -372,10 +383,13 @@ export function mountScene(el, id, channels, initial, select) {
       h = el.clientHeight
     if (!w || !h || dead) return
     const { az, alt, zoom } = controls.view
-    const dpr = Math.min(devicePixelRatio || 1, 2)
-    if (renderer.getPixelRatio() !== dpr) renderer.setPixelRatio(dpr)
-    if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr))
-      renderer.setSize(w, h, false)
+    const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(MAX_PIXELS / (w * h)))
+    if (
+      renderer.getPixelRatio() !== dpr ||
+      canvas.width !== Math.floor(w * dpr) ||
+      canvas.height !== Math.floor(h * dpr)
+    )
+      renderer.setDrawingBufferSize(w, h, dpr)
     camera.position
       .set(Math.sin(az) * Math.cos(alt), Math.sin(alt), Math.cos(az) * Math.cos(alt))
       .multiplyScalar(10)
