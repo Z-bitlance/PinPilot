@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "firmware"))
 from protocol import Endpoint, LEASE_MS
+from pp_stream import serve
 
 
 class VirtualIO:
@@ -18,27 +19,17 @@ class VirtualIO:
         print("RELEASE", flush=True)
 
 
-class Handler(socketserver.StreamRequestHandler):
+def trace(reply):
+    if reply[0] != "V" and reply != "K":
+        print("TX", reply, flush=True)
+
+
+class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         ep = Endpoint("C3", {3:"SPO",4:"SPO",5:"SPO",0:"AI",1:"IA"}, "TestOnly", VirtualIO())
-        self.connection.settimeout(LEASE_MS/1000)
         print("OPEN",flush=True)
-        try:
-            while True:
-                frame = self.rfile.readline(22)
-                if not frame or not frame.endswith(b"\n"):
-                    return
-                reply = ep.frame(frame[:-1].decode())
-                if reply[0] != "V" and reply != "K":
-                    print("TX",reply,flush=True)
-                self.wfile.write((reply+"\n").encode())
-                if reply.startswith("E"):
-                    return
-        except OSError:
-            pass
-        finally:
-            ep.close()
-            print("CLOSE",flush=True)
+        serve(self.request, ep, trace)
+        print("CLOSE",flush=True)
 
 
 if __name__ == "__main__":

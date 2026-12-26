@@ -1,7 +1,7 @@
 """MicroPython entry point. Select one radio at boot, one client per lease."""
 import time
 from machine import Pin, PWM, ADC
-from protocol import Endpoint, LEASE_MS
+from protocol import Endpoint, validate_settings
 import pinpilot_config as config
 
 
@@ -47,14 +47,10 @@ class Hardware:
         self.out.clear()
 
 
-def expired(t, authenticated):
-    return time.ticks_diff(time.ticks_ms(), t) >= (LEASE_MS if authenticated else 12000)
-
-
 def tcp(ep):
     import network
     import socket
-    import select
+    from pp_stream import serve
     wlan = network.WLAN(network.WLAN.IF_STA)
     wlan.active(True)
     if not wlan.isconnected():
@@ -69,36 +65,9 @@ def tcp(ep):
     listener.listen(1)
     while True:
         conn, _ = listener.accept()
-        last = time.ticks_ms()
         try:
-            poller = select.poll()
-            poller.register(conn, select.POLLIN)
-            conn.settimeout(0.15)
-            data = b""
-            while not expired(last, ep.auth):
-                if not poller.poll(30):
-                    continue
-                part = conn.recv(24)
-                if not part or expired(last, ep.auth):
-                    break
-                data += part
-                if b"\n" not in data:
-                    if len(data) > 20:
-                        break
-                    continue
-                line, data = data.split(b"\n", 1)
-                # Pipelining is not part of this protocol.
-                if data:
-                    break
-                reply = ep.frame(line.decode())
-                last = time.ticks_ms()
-                conn.write((reply + "\n").encode())
-                if reply.startswith("E"):
-                    break
-        except (OSError, ValueError):
-            pass
+            serve(conn, ep)
         finally:
-            ep.close()
             conn.close()
 
 
@@ -106,8 +75,10 @@ def ble(ep):
     import bluetooth
     radio = bluetooth.BLE()
     radio.active(True)
+
     def uuid(n):
         return bluetooth.UUID("95ec200%d-5a67-4b62-8ae1-c04d9ebd803a" % n)
+
     svc = (uuid(0), ((uuid(1), bluetooth.FLAG_WRITE), (uuid(2), bluetooth.FLAG_NOTIFY)))
     ((rx, tx),) = radio.gatts_register_services((svc,))
     radio.gatts_set_buffer(rx, 21)
@@ -132,10 +103,19 @@ def ble(ep):
     owner = None
     last = time.ticks_ms()
     while True:
-        if overflow or (owner is not None and expired(last, ep.auth)):
+        issue = ep.supervise(time.ticks_diff(time.ticks_ms(), last)) if owner is not None else None
+        if overflow or issue:
             ep.close()
             if owner is not None:
-                radio.gap_disconnect(owner)
+                if issue:
+                    try:
+                        radio.gatts_notify(owner, tx, issue.encode())
+                    except OSError:
+                        pass
+                try:
+                    radio.gap_disconnect(owner)
+                except OSError:
+                    pass
             owner = None
             queue.clear()
             overflow = False
@@ -161,13 +141,20 @@ def ble(ep):
                     last = time.ticks_ms()
                     radio.gatts_notify(peer, tx, reply.encode())
                     if reply.startswith("E"):
-                        radio.gap_disconnect(peer)
+                        overflow = True
         except (ValueError, OSError):
             overflow = True
 
 
 def run():
-    ep = Endpoint(config.BOARD, config.PINS, config.CODE, Hardware())
+    limits = getattr(config, "OUTPUT_LIMITS", {})
+    enable = getattr(config, "ENABLE", None)
+    validate_settings(config.BOARD, config.PINS, config.CODE, limits, enable)
+    guard = None
+    if enable is not None:
+        contact = Pin(enable[0], Pin.IN)
+        guard = lambda: contact.value() == enable[1]
+    ep = Endpoint(config.BOARD, config.PINS, config.CODE, Hardware(), limits, guard)
     try:
         {"wifi": tcp, "ble": ble}[config.LINK](ep)
     finally:

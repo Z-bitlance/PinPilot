@@ -1014,3 +1014,57 @@ section .actions button:not(.primary, .danger) {
     gap: 10px;
   }
 }
+
+.review {
+  background: var(--faint);
+  border-radius: 14px;
+  padding: 0 12px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.review > div {
+  padding: 10px 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.review > div + div {
+  border-top: 1px solid var(--line);
+}
+.review strong {
+  color: var(--blue);
+  margin-left: auto;
+  white-space: nowrap;
+}
+.review code {
+  background: var(--paper);
+}
+.review span {
+  overflow-wrap: anywhere;
+}
+.sheetTop {
+  gap: 8px;
+}
+.sheetTop h2 {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sheetTop .round {
+  flex-shrink: 0;
+}
+.sheetTop .quickStop {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 13px;
+  border-radius: 14px;
+  padding: 9px 12px;
+}
+.sheetTop {
+  position: sticky;
+  top: -20px;
+  background: var(--paper);
+  z-index: 2;
+}

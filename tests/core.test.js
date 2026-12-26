@@ -142,9 +142,9 @@ test('deny mismatched pin/value and invalid capability replies', () => {
 })
 test('slow inputs do not starve pending writes', () => {
   const { s, sent, advance } = fixture()
+  s.watch([role, { ...role, pin: 0, mode: 'I', max: 1 }])
   s.arm()
   s.receive('+')
-  s.watch([{ ...role, pin: 0, mode: 'I', max: 1 }])
   s.tick()
   s.write(role, 88)
   advance(280)

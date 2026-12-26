@@ -4,6 +4,7 @@ import {
   modes,
   palette,
   project,
+  groupPlan,
   validate,
   importProject,
   candidates,
@@ -67,12 +68,19 @@ let sim = true,
   attempt = 0,
   devices = [],
   scanning = false
-let notice, connectingTimer
+let notice,
+  connectingTimer,
+  disconnectAfterStop = false
 const active = () => sim || session?.phase === 'locked' || session?.phase === 'armed'
 const editable = () => sim || (!armed && !busy && session?.phase === 'locked')
 const boardName = () => demos[board]?.name || board
 const key = () => [sim ? 'demo' : 'board', board, id, JSON.stringify(caps)].join('.')
 const output = (c) => !modes[c.mode].read
+const enabling = () => !sim && !armed && busy && session?.phase === 'locked'
+const stopButton = () =>
+  '<button class="danger quickStop" type="button" data-act="stop">' +
+  icon('stop', 14) +
+  '停止输出</button>'
 function toast(s) {
   const o = $('#notice')
   o.textContent = s
@@ -122,7 +130,8 @@ function record(t) {
 function sheet(title, html) {
   releaseStick()
   $('#overlay').innerHTML =
-    `<div class="shade" data-act="dismiss"></div><section role="dialog" aria-modal="true"><div class="sheetTop"><h2>${title}</h2>${round('close', '关闭')}</div>${html}</section>`
+    `<div class="shade" data-act="dismiss"></div><section role="dialog" aria-modal="true"><div class="sheetTop"><h2>${title}</h2>${!sim && armed ? stopButton() : ''}${round('close', '关闭')}</div>${html}</section>`
+  $('#root').inert = true
   const bar = $('.sheetTop'),
     dialog = $('#overlay section')
   let start
@@ -141,6 +150,7 @@ function sheet(title, html) {
   }
 }
 function close() {
+  $('#root').inert = false
   $('#overlay').replaceChildren()
 }
 function cancelScan() {
@@ -223,6 +233,8 @@ function row(c, i) {
     </div>`
 }
 function controls() {
+  const group = groupPlan(channels, templates[id].flex)
+  const canStop = armed || enabling()
   const t = templates[id],
     stick = mode === 'stick' && t.stick,
     outs = channels.filter(output)
@@ -242,8 +254,9 @@ function controls() {
    <article class="controls">${stick ? stickPanel() : ''}${channels.map((c, i) => ((t.flex || output(c)) && (!stick || !t.stick.includes(i)) ? row(c, i) : '')).join('')}</article>
     ${
       outs.length
-        ? `<div class="actions"><button data-act="center" ${!armed || !active() ? 'disabled' : ''}>${icon('reset', 17)}${t.flex ? '输出归零' : '关节归中'}</button>
-    <button class="${armed ? 'danger' : 'primary'}" data-act="${armed ? 'stop' : 'arm'}" ${busy || !active() ? 'disabled' : ''}>${icon(armed ? 'stop' : 'play', 16)}${busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
+        ? `<div class="actions">
+    ${group.commands.length ? `<button data-act="center" ${!armed || !active() || busy ? 'disabled' : ''}>${icon('reset', 17)}${t.flex ? '电平与 PWM 置零' : '关节归中'}</button>` : ''}
+    <button class="${canStop ? 'danger' : 'primary'}" data-act="${canStop ? 'stop' : 'arm'}" ${!active() ? 'disabled' : ''}>${icon(canStop ? 'stop' : 'play', 16)}${enabling() ? '取消启用' : busy ? '等待回执' : armed ? '停止输出' : sim ? '恢复模拟' : '启用输出'}</button></div>`
         : ''
     }
     ${!sim ? `<p class="tip">${active() ? '模型显示指令角度，回执为板端设定值。' : '连接已断开，读数已失效。'}</p>` : ''}
@@ -256,7 +269,7 @@ function stickPanel() {
 }
 function bindStick() {
   const pad = $('.pad')
-  if (!pad || !armed) return
+  if (!pad || !armed || busy || !active()) return
   const move = (e) => {
     if (joy?.pointer !== e.pointerId) return
     const b = pad.getBoundingClientRect(),
@@ -269,7 +282,7 @@ function bindStick() {
     $('.knob').style.transform = 'translate(' + joy.x * r + 'px,' + joy.y * r + 'px)'
   }
   pad.onpointerdown = (e) => {
-    if (joy) return
+    if (joy || e.button !== 0) return
     joy = { pointer: e.pointerId, values: values.slice(), time: performance.now(), x: 0, y: 0 }
     pad.setPointerCapture(e.pointerId)
     move(e)
@@ -573,7 +586,11 @@ function connections() {
     .join('')}</article>`
 }
 function endLink(reason) {
+  if (!sim && (armed || enabling() || session?.phase === 'stopping'))
+    reason += '。未确认停止，请核对设备'
   ++attempt
+  session?.close()
+  disconnectAfterStop = false
   clearTimeout(connectingTimer)
   scanning = false
   busy = false
@@ -591,6 +608,8 @@ function endLink(reason) {
 function demo(k) {
   if (!Object.hasOwn(demos, k)) return
   ++attempt
+  session?.close()
+  disconnectAfterStop = false
   clearTimeout(connectingTimer)
   host?.disconnect()
   session = null
@@ -655,6 +674,7 @@ function connect(mac) {
         channels.forEach((c, i) => {
           if (output(c)) actual[i] = null
         })
+      if (!v && disconnectAfterStop) return endLink('板端已确认停止，连接已断开')
       render()
       toast(v ? '已启用，调节后才会下发' : '板端已确认停止')
     },
@@ -708,7 +728,7 @@ function stop() {
   full = false
   close()
   if (!sim) {
-    if (!session || busy) return
+    if (!session || (busy && !enabling())) return
     busy = true
     session.stop()
   } else {
@@ -719,6 +739,38 @@ function stop() {
     toast('模拟输出已停止')
   }
   render()
+}
+function review(commands) {
+  return (
+    '<div class="review">' +
+    commands
+      .map(({ i, wire }) => {
+        const c = channels[i]
+        const value = wire == null ? format(c, c.min) + ' – ' + format(c, c.max) : format(c, wire)
+        return `<div><code>GPIO ${c.pin}</code><span>${esc(c.label)}<small>${modes[c.mode].name}${c.reverse ? ' · 反向' : ''}</small></span><strong>${value}</strong></div>`
+      })
+      .join('') +
+    '</div>'
+  )
+}
+function groupAction(confirmed) {
+  if (!armed || !active() || busy) return
+  const bench = templates[id].flex
+  const { commands, skipped } = groupPlan(channels, bench)
+  if (!commands.length) return
+  if (!confirmed && (!sim || skipped.length)) {
+    const omitted = skipped.length
+      ? '超出限制，跳过 ' + skipped.map((i) => 'GPIO ' + channels[i].pin).join('、') + '。'
+      : ''
+    sheet(
+      bench ? '确认输出置零' : '确认关节归中',
+      `<p>将按顺序下发以下板端设定值。${bench ? '仅控制数字输出和 PWM。低电平可能触发低有效外设。' : ''}${omitted}</p>
+      ${review(commands)}<button data-act="applyGroup" class="primary wide">确认调节</button>`,
+    )
+    return
+  }
+  close()
+  for (const { i, value } of commands) setValue(i, value)
 }
 function switchTemplate(next) {
   if (!allowEdit()) return
@@ -797,10 +849,10 @@ function action(cmd) {
       break
     }
     case 'center':
-      channels.forEach((ch, j) => {
-        if (output(ch) && (id === 'bench' || ch.mode === 'S'))
-          setValue(j, id === 'bench' ? ch.start : 90)
-      })
+      groupAction(false)
+      break
+    case 'applyGroup':
+      groupAction(true)
       break
     case 'stop':
       stop()
@@ -813,10 +865,13 @@ function action(cmd) {
       } else
         sheet(
           '启用硬件输出',
-          '<p>确认板卡、接线、供电和行程限制后继续。调节会立即发送指令，停止输出会撤销驱动力。请先支撑机构。</p><button class="primary wide" data-act="confirm">确认启用</button>',
+          `<p>${esc(boardName())} · ${templates[id].name} · ${link === 'wifi' ? esc(addr) : '蓝牙 BLE'}</p>
+           ${review(channels.flatMap((c, i) => (output(c) ? [{ i }] : [])))}
+           <p>核对 GPIO、供电和行程，先支撑机构。启用后首次调节即发送指令，停止会撤销驱动力。</p><button class="primary wide" data-act="confirm">确认启用</button>`,
         )
       break
     case 'confirm':
+      if (!editable() || sim) return
       close()
       busy = true
       session?.arm()
@@ -902,8 +957,15 @@ function action(cmd) {
     case 'connect':
       connect()
       break
-    case 'cancel':
     case 'disconnect':
+      if (armed || enabling()) {
+        disconnectAfterStop = true
+        stop()
+        break
+      }
+      endLink('已断开连接')
+      break
+    case 'cancel':
       endLink('已断开连接')
       break
     case 'demo':
@@ -943,10 +1005,17 @@ window.pinPause = () => {
 }
 window.addEventListener('blur', releaseStick)
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releaseStick()
+  if (document.hidden) {
+    releaseStick()
+    if (!sim && session) window.pinPause()
+  }
 })
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') window.pinBack()
+  if (e.key === ' ' && !e.repeat && !e.target.closest('input,select,button,textarea') && armed) {
+    e.preventDefault()
+    stop()
+  }
 })
 init()
 render()

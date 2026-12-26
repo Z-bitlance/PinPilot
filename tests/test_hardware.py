@@ -54,7 +54,7 @@ class TestHardware(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 self.mod.ble(ep)
         self.assertEqual([c.args[2] for c in radio.gatts_notify.call_args_list],
-                         [b"P1 C3 1", b"+", b"V3 S 90"])
+                         [b"P1 C3 1", b"+", b"V3 S 90", b"E TIME"])
         radio.gap_disconnect.assert_called_once_with(7)
         self.assertFalse(ep.armed)
         self.assertFalse(self.hw.out)
