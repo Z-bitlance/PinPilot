@@ -1,4 +1,5 @@
 const symbols = {
+  export: '<path d="M12 2v13m-5-5 5 5 5-5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/>',
   console:
     '<rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/>',
   wave: '<path d="M2 12h4l3-9 5 18 3-9h5"/>',

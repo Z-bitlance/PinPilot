@@ -1136,3 +1136,75 @@ section .actions button:not(.primary, .danger) {
   margin: 8px 0 18px;
   user-select: text;
 }
+.tools,
+.series {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tools button {
+  min-height: 40px;
+}
+.series + .series {
+  border-top: 1px solid var(--line);
+}
+.series .channelFlag {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  min-width: 58px;
+  min-height: 36px;
+  background: var(--faint);
+  color: var(--sub);
+  border-radius: 11px;
+}
+.series span.channelFlag,
+.series [aria-pressed='true'].channelFlag {
+  color: var(--blue);
+  background: var(--soft);
+}
+.meters {
+  gap: 8px;
+}
+.second {
+  margin-top: 6px;
+  text-align: right;
+  color: var(--color);
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+.timebar {
+  margin-bottom: 14px;
+}
+.timebar .segment {
+  width: 62%;
+  max-width: 235px;
+  height: 39px;
+}
+.timebar .segment button {
+  font-size: 13px;
+  white-space: nowrap;
+}
+#trace {
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+  margin: 10px 0;
+}
+.stats b {
+  font-size: 14px;
+}
+@media (max-width: 365px) {
+  .scope {
+    padding: 13px;
+  }
+  .stats b {
+    font-size: 12px;
+  }
+  .tools {
+    gap: 10px;
+  }
+  .tools button {
+    font-size: 13px;
+  }
+}

@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 
 await mkdir('build/screens', { recursive: true })
 const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] })
@@ -61,8 +61,31 @@ try {
   await shoot('signal')
   await act('pause')
   const first = await text('#meter')
+  const count = await text('#stat0')
+  assert.ok(+count > 5)
   await page.waitForTimeout(420)
   assert.equal(await text('#meter'), first)
+  assert.equal(await text('#reading3'), first)
+  assert.equal(await text('#stat0'), count)
+  const button = await page.locator('[data-act="compare:0"]').boundingBox()
+  const series = await page.locator('.series').first().boundingBox()
+  assert.ok(button.x > series.x + series.width / 2)
+  await act('compare:0')
+  assert.equal(await text('#second'), held)
+  await act('span:30')
+  await page.locator('#trace').press('ArrowLeft')
+  assert.equal(await text('#position'), '-0.30 s')
+  await page.locator('#trace').click({ position: { x: 200, y: 60 } })
+  assert.match(await text('#position'), /^-\d+\.\d+ s$/)
+  await act('span:10')
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await shoot('overlay')
+  const download = page.waitForEvent('download')
+  await act('csv')
+  const csv = await readFile(await (await download).path(), 'utf8')
+  assert.match(csv, /^elapsed_ms,gpio,mode,source,logical,wire,unit/)
+  assert.equal(csv.split(',A,sim,').length - 1, +count)
+  await act('pause')
   await act('map')
   await shoot('mapping')
   await act('edit:0')

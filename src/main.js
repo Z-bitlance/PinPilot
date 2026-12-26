@@ -14,6 +14,9 @@ import {
   Session,
 } from './core.js'
 import { icon, logo } from './icons.js'
+import { Trace } from './trace.js'
+import { scope, plot, bindScope } from './scope.js'
+import { saveFile } from './files.js'
 import { mountScene } from './scene.js'
 
 const $ = (s) => document.querySelector(s)
@@ -48,9 +51,7 @@ let page = 'console',
 let channels = [],
   values = [],
   actual = [],
-  history = [],
-  sig = 0,
-  frozen = null,
+  trace,
   scene,
   joy = null,
   speed = 36
@@ -100,14 +101,15 @@ function init(list) {
   channels = list
   values = list.map((c) => (sim ? c.start : clamp(c.mode === 'S' ? 90 : 0, c.min, c.max)))
   actual = list.map((c, i) => (sim && (armed || !output(c)) ? values[i] : null))
-  sig = Math.max(
-    0,
-    list.findIndex((c) => c.mode === 'A'),
-  )
-  frozen = null
-  history = list.map(() => [])
-  if (sim) for (let j = 99; j >= 0; j--) simulate(performance.now() - j * 100)
-  else session?.watch(channels)
+  trace = new Trace(channels, sim)
+  if (sim) {
+    const now = performance.now()
+    if (armed)
+      channels.forEach((c, i) => {
+        if (output(c)) trace.record(i, values[i], now - 9900)
+      })
+    for (let j = 99; j >= 0; j--) simulate(now - j * 100)
+  } else session?.watch(channels)
   mode = 'fine'
   full = false
 }
@@ -118,15 +120,10 @@ function simulate(t) {
         32767 + 14600 * Math.sin(t / 815) + 5200 * Math.sin(t / 219) + noise() * 1600,
       )
     if (c.mode === 'I') values[i] = +(Math.sin(t / 870) > 0)
-    if (!output(c)) actual[i] = values[i]
-  })
-  record(t)
-}
-function record(t) {
-  actual.forEach((v, i) => {
-    const a = history[i]
-    a.push([t, v])
-    while (a.length > 121) a.shift()
+    if (!output(c)) {
+      actual[i] = values[i]
+      trace.record(i, actual[i], t)
+    }
   })
 }
 function sheet(title, html) {
@@ -200,7 +197,7 @@ function render() {
       <button class="status ${live ? 'live' : ''}" data-act="device"><i></i>${state}${icon('down', 15)}</button>
       ${round(theme === 'dark' ? 'sun' : 'moon', theme === 'dark' ? '切换到轻盈模式' : '切换到工业模式', 'theme')}
     </header>
-    <main class="${page}">${{ console: controls, wave: scope, map: mapping, device: connections }[page]()}</main>
+    <main class="${page}">${{ console: controls, wave: () => scope(trace), map: mapping, device: connections }[page]()}</main>
     ${page !== 'console' && armed && !sim ? '<button class="floating danger" data-act="stop">' + icon('stop', 15) + '停止输出</button>' : ''}
     <nav>${Object.entries(tabs)
       .map(
@@ -211,7 +208,7 @@ function render() {
   if (page === 'console') {
     scene = mountScene($('#view'), templates[id].model, channels, [...values], (i) => details(i))
     bindStick()
-  }
+  } else if (page === 'wave') bindScope(trace)
   refresh()
 }
 function format(c, v) {
@@ -309,11 +306,15 @@ function setValue(i, v) {
   const next = clamp(Math.round(v), c.min, c.max)
   if (!sim && !session.write(c, next)) return
   values[i] = next
-  if (sim) actual[i] = next
+  if (sim && next !== actual[i]) {
+    actual[i] = next
+    trace.record(i, next)
+  }
   scene?.update(values)
   refresh()
 }
 function refresh() {
+  if (page === 'wave') return plot(trace)
   channels.forEach((c, i) => {
     const v = output(c) ? values[i] : actual[i]
     const val = $('#val' + i),
@@ -340,7 +341,6 @@ function refresh() {
     if (reading) reading.textContent = format(c, actual[i])
   })
   if (page === 'device' && !sim && session?.last != null) updateMetrics(session)
-  if (page === 'wave') plot()
 }
 function templatesSheet() {
   sheet(
@@ -468,87 +468,23 @@ function storeProject(next) {
     toast(e.message)
   }
 }
-function scope() {
-  const c = channels[sig]
-  return `<div class="pageTop"><h1>信号监视</h1><button data-act="pause">${icon(frozen ? 'play' : 'pause', 16)}${frozen ? '继续' : '暂停'}</button></div>
-  <article class="scope" style="--color:${palette[sig]}"><div class="line"><strong><i></i>${esc(c.label)}</strong><code>GPIO ${c.pin}</code></div>
-  <div class="digits" id="meter"></div><small>${modes[c.mode].protocol} · ${sim ? '模拟信号' : output(c) ? '板端设定值' : '输入采样'}</small>
-  <canvas id="trace"></canvas><div class="stats" id="stats"></div></article>
-  <h3>选择通道 <small>最近 10 秒</small></h3><article class="list">${channels.map((x, i) => `<button class="choice" style="--color:${palette[i]}" data-act="signal:${i}"><i></i><div>${esc(x.label)}<small>GPIO ${x.pin} · ${output(x) ? '输出' : '输入'}</small></div><b id="reading${i}"></b>${sig === i ? icon('check', 18) : ''}</button>`).join('')}</article>
-  <p>曲线显示最近一次采样或回执，约每 100 ms 记录一次。暂停仅冻结上方曲线。</p>`
-}
-function plot() {
-  const canvas = $('#trace'),
-    c = channels[sig],
-    samples = frozen || history[sig],
-    last = samples.at(-1),
-    time = last?.[0] ?? 0
-  const col = palette[sig],
-    w = canvas.clientWidth,
-    h = canvas.clientHeight,
-    pad = 43
-  const numbers = samples.filter(([t, v]) => v != null && time - t <= 1e4).map(([, v]) => v)
-  $('#meter').textContent = format(c, last?.[1])
-  $('#stats').innerHTML = numbers.length
-    ? ['最小值', '平均值', '最大值']
-        .map(
-          (n, i) =>
-            '<div><small>' +
-            n +
-            '</small><b>' +
-            [
-              Math.min(...numbers),
-              Math.round(numbers.reduce((s, x) => s + x, 0) / numbers.length),
-              Math.max(...numbers),
-            ][i] +
-            '</b></div>',
-        )
-        .join('')
-    : '暂无有效数据'
-  const ctx = canvas.getContext('2d')
-  canvas.width = w * 2
-  canvas.height = h * 2
-  ctx.scale(2, 2)
-  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--muted')
-  ctx.strokeStyle = theme === 'dark' ? '#384353' : '#e2e8f1'
-  ctx.font = '10px monospace'
-  ctx.textAlign = 'right'
-  for (let i = 0; i <= 4; i++) {
-    const y = 10 + ((h - 34) * i) / 4
-    ctx.beginPath()
-    ctx.moveTo(pad, y)
-    ctx.lineTo(w - 4, y)
-    ctx.stroke()
-    if (c.max > 1 || !(i % 4))
-      ctx.fillText(Math.round(c.max - ((c.max - c.min) * i) / 4), pad - 8, y + 3)
-  }
-  for (let i = 0; i <= 5; i++) {
-    const x = pad + ((w - pad - 4) * i) / 5
-    ctx.beginPath()
-    ctx.moveTo(x, 10)
-    ctx.lineTo(x, h - 24)
-    ctx.stroke()
-    ctx.fillText(i * 2 - 10 + 's', x, h - 6)
-  }
-  ctx.beginPath()
-  ctx.strokeStyle = col
-  ctx.lineWidth = 2.1
-  let prev = null
-  for (const [t, v] of samples) {
-    if (time - t > 1e4 || v === null) {
-      prev = null
-      continue
+function exportTrace() {
+  if (session) {
+    if (!trace.frozen) {
+      trace.pause()
+      render()
     }
-    const x = w - 4 - ((time - t) / 1e4) * (w - pad - 4),
-      y = 10 + ((c.max - v) / (c.max - c.min)) * (h - 34)
-    if (prev === null) ctx.moveTo(x, y)
-    else {
-      ctx.lineTo(x, prev)
-      ctx.lineTo(x, y)
-    }
-    prev = y
+    sheet(
+      '导出信号记录',
+      '<p>已冻结时窗。系统文件选择器会让应用进入后台，需先断开连接，再点击 CSV 保存。</p><button class="primary wide" data-act="disconnect">停止并断开</button>',
+    )
+    return
   }
-  ctx.stroke()
+  try {
+    saveFile('csv', trace.csv())
+  } catch (e) {
+    toast(e.message)
+  }
 }
 function connections() {
   return connectionPage({
@@ -604,7 +540,7 @@ function endLink(reason) {
   token = ''
   session = null
   actual.fill(null)
-  frozen = null
+  trace.end(true)
   host?.disconnect()
   message = reason
   close()
@@ -658,8 +594,7 @@ function connect(mac) {
   armed = false
   busy = true
   actual.fill(null)
-  history = channels.map(() => [])
-  frozen = null
+  trace = new Trace(channels, false)
   message = '正在连接并读取引脚能力…'
   session = new Session((frame) => host.send(seq, frame), {
     ready(name, available) {
@@ -682,6 +617,7 @@ function connect(mac) {
     armed(v) {
       armed = v
       busy = false
+      if (!v) trace.end()
       if (!v)
         channels.forEach((c, i) => {
           if (output(c)) actual[i] = null
@@ -690,9 +626,10 @@ function connect(mac) {
       render()
       toast(v ? '已启用，调节后才会下发' : '板端已确认停止')
     },
-    sample(c, v) {
+    sample(c, v, at) {
       const i = channels.indexOf(c)
       if (i < 0) return
+      trace.record(i, v, at)
       actual[i] = v
       if (!output(c)) {
         values[i] = v
@@ -745,6 +682,7 @@ function stop() {
     session.stop()
   } else {
     armed = false
+    trace.end()
     channels.forEach((c, i) => {
       if (output(c)) actual[i] = null
     })
@@ -874,6 +812,9 @@ function action(cmd) {
       if (sim) {
         armed = true
         actual = values.slice()
+        channels.forEach((c, i) => {
+          if (output(c)) trace.record(i, actual[i])
+        })
         render()
       } else
         sheet(
@@ -938,13 +879,25 @@ function action(cmd) {
       if (allowEdit()) storeProject(project(id, caps))
       break
     case 'signal':
-      sig = i
-      frozen = null
-      go('wave')
+      trace.select(i)
+      if (page === 'wave') render()
+      else go('wave')
+      break
+    case 'compare':
+      trace.compare = trace.compare === i ? null : i
+      render()
+      break
+    case 'span':
+      trace.span = i
+      trace.cursor = null
+      render()
       break
     case 'pause':
-      frozen = frozen ? null : history[sig].slice()
+      trace.pause()
       render()
+      break
+    case 'csv':
+      exportTrace()
       break
     case 'link':
       if (!busy) {
@@ -1033,6 +986,9 @@ window.pinPause = () => {
   }
 }
 window.addEventListener('blur', releaseStick)
+window.addEventListener('resize', () => {
+  if (page === 'wave') plot(trace)
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     releaseStick()
@@ -1064,8 +1020,8 @@ setInterval(() => {
   if (now - lastSample >= 96) {
     lastSample = now
     if (sim) simulate(now)
-    else record(now)
     if (id === 'bench' && sim && channels.some((c) => !output(c))) scene?.update(values)
+    if (page === 'wave' && trace.frozen) return
     if (page !== 'console' || id === 'bench') refresh()
   }
 }, 25)
