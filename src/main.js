@@ -365,7 +365,12 @@ function setValue(i, v) {
   const { min, max, conflict } = boundsFor(c)
   if (conflict) return
   const next = Math.round(v)
-  if (next < min || next > max || (next === values[i] && actual[i] === next)) return
+  if (
+    next < min ||
+    next > max ||
+    (next === values[i] && (actual[i] === next || session?.writing(c)))
+  )
+    return
   if (!sim && !session.write(c, next)) return
   values[i] = next
   if (sim && next !== actual[i]) {
@@ -411,16 +416,12 @@ function refresh() {
         ((v - Number(r.min)) / (Number(r.max) - Number(r.min))) * 100 + '%',
       )
     }
-    if (a)
-      a.textContent = busy
-        ? '等待回执'
-        : !active()
-          ? '已失效'
-          : !armed
-            ? '输出锁定'
-            : actual[i] == null
-              ? '未下发'
-              : '板端设定 ' + format(c, translate(c, actual[i]))
+    const detail = $('#detailAck' + i)
+    if (a || detail) {
+      const state = outputStatus(c, i)
+      if (a) a.textContent = state
+      if (detail) detail.textContent = state
+    }
     const reading = $('#reading' + i)
     if (reading) reading.textContent = format(c, actual[i] == null ? null : translate(c, actual[i]))
   })
@@ -437,6 +438,14 @@ function templatesSheet() {
       .join('') + '<p>切换模板会载入本机保存的映射。</p>',
   )
 }
+function outputStatus(c, i) {
+  if (busy || session?.writing(c)) return '等待回执'
+  if (!active()) return '已失效'
+  if (!armed) return '输出锁定'
+  if (sim) return '模拟'
+  if (actual[i] == null) return '未下发'
+  return '板端设定 ' + format(c, translate(c, actual[i]))
+}
 function details(i) {
   const c = channels[i],
     v = values[i],
@@ -447,7 +456,7 @@ function details(i) {
     `<div class="route"><code>GPIO ${c.pin}</code> ${icon('right', 17)} ${m.protocol} ${icon('right', 17)} ${esc(c.label)}</div>
     <p>${sim ? '模拟值' : output(c) ? '目标值' : '最近采样'}　<b id="sample${output(c) ? 'Output' : i}">${format(c, output(c) ? v : actual[i])}</b></p>
     ${templates[id].sense ? `<p>角度标定　${(c.scale ?? fullScale)[0]} → 0° · ${(c.scale ?? fullScale)[1]} → 180°</p><button class="wide primary" data-act="calibrate:${i}">两点标定</button>` : ''}
-    ${output(c) ? `<p>映射输出　${format(c, raw)}${c.mode === 'S' ? ' · ' + (1100 + Math.floor((raw * 800) / 180)) + ' μs（名义脉宽）' : ''}</p><p>输出状态　${!active() ? '失效' : !armed ? '锁定' : actual[i] == null ? '未下发' : sim ? '模拟' : format(c, translate(c, actual[i])) + '（板端设定）'}</p>` : ''}
+    ${output(c) ? `<p>映射输出　${format(c, raw)}${c.mode === 'S' ? ' · ' + (1100 + Math.floor((raw * 800) / 180)) + ' μs（名义脉宽）' : ''}</p><p>输出状态　<span id="detailAck${i}">${outputStatus(c, i)}</span></p>` : ''}
     ${boundsFor(c).board ? `<p>${limitText(c)} · 界面可调 ${format(c, boundsFor(c).min)}–${format(c, boundsFor(c).max)}</p>` : ''}
     ${c.mode === 'S' ? '<p>3D 姿态由指令推算，实际角度需要独立传感器确认。</p>' : ''}
     <div class="actions"><button data-act="signal:${i}">查看信号</button><button data-act="edit:${i}" class="primary">编辑映射</button></div>`,

@@ -38,6 +38,11 @@ try {
         if (frame === 'R1 A') response = 'V1 A 16000'
         if (frame === 'R1 I') response = 'V1 I 1'
         if (frame.startsWith('W')) response = 'V' + frame.slice(1)
+        if (frame.startsWith('W') && window.test.inspectWrite) {
+          window.test.inspectWrite = false
+          document.querySelector('[data-act="info:0"]').click()
+          window.test.pending = document.querySelector('#detailAck0').textContent
+        }
         setTimeout(() => window.pinEvent(seq, 'frame', response), 5)
       },
       disconnect() {
@@ -77,7 +82,13 @@ try {
   await act('confirm')
   await page.waitForSelector('#range0:enabled')
   assert.deepEqual(await writes(), [])
+  await page.evaluate(() => {
+    window.test.inspectWrite = true
+  })
   await page.locator('#range0').press('End')
+  await page.locator('#detailAck0').filter({ hasText: '板端设定 120°' }).waitFor()
+  assert.equal(await page.evaluate(() => window.test.pending), '等待回执')
+  await act('close')
   await page.locator('#ack0').filter({ hasText: '120°' }).waitFor()
   assert.equal(await page.isDisabled('[data-act="add:0"]'), true)
   await page.locator('#range0').press('End')

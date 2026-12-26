@@ -30,10 +30,15 @@ export class Session {
     this.phase = 'offline'
     this.metrics = { rtt: null, frames: 0, reads: 0, writes: 0, coalesced: 0 }
   }
-  request(frame, accept) {
+  request(frame, accept, writeChannel) {
     if (this.pending) throw Error('请求次序错误')
     const time = this.now()
-    this.pending = { accept, time, deadline: time + (this.phase === 'connecting' ? 3000 : TIMEOUT) }
+    this.pending = {
+      accept,
+      time,
+      writeChannel,
+      deadline: time + (this.phase === 'connecting' ? 3000 : TIMEOUT),
+    }
     try {
       this.send(frame)
     } catch {
@@ -158,18 +163,25 @@ export class Session {
     this.queue.set(c.pin, [c, translate(c, value), this.now()])
     return true
   }
+  writing(c) {
+    return this.queue.has(c.pin) || this.pending?.writeChannel === c
+  }
   sample(c, v) {
     const prefix = c.pin + ' ' + c.mode
     const reading = v === undefined
-    this.request(reading ? 'R' + prefix : 'W' + prefix + ' ' + v, (line) => {
-      const m = /^V(0|[1-9]\d?) ([ISPOA]) (0|[1-9]\d{0,4})$/.exec(line)
-      if (!m || +m[1] !== c.pin || m[2] !== c.mode || (!reading && +m[3] !== v))
-        throw Error('通道回执不匹配')
-      const value = translate(c, +m[3])
-      this.metrics[reading ? 'reads' : 'writes']++
-      if (this.phase !== 'stopping' && (!this.bindings || this.bindings.has(c)))
-        this.events.sample(c, value, this.last)
-    })
+    this.request(
+      reading ? 'R' + prefix : 'W' + prefix + ' ' + v,
+      (line) => {
+        const m = /^V(0|[1-9]\d?) ([ISPOA]) (0|[1-9]\d{0,4})$/.exec(line)
+        if (!m || +m[1] !== c.pin || m[2] !== c.mode || (!reading && +m[3] !== v))
+          throw Error('通道回执不匹配')
+        const value = translate(c, +m[3])
+        this.metrics[reading ? 'reads' : 'writes']++
+        if (this.phase !== 'stopping' && (!this.bindings || this.bindings.has(c)))
+          this.events.sample(c, value, this.last)
+      },
+      reading ? undefined : c,
+    )
   }
   tick() {
     const now = this.now()
