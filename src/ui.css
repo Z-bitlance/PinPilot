@@ -974,6 +974,7 @@ section .actions button:not(.primary, .danger) {
 .sheetTop {
   touch-action: none;
 }
+#settings,
 #profile {
   width: 100%;
   min-height: 30vh;
@@ -1263,4 +1264,55 @@ section .actions button:not(.primary, .danger) {
 }
 #view.noData {
   opacity: 0.22;
+}
+.mapFooter {
+  margin-top: 12px;
+}
+#profile {
+  min-height: 112px;
+  height: 22vh;
+  margin-bottom: 10px;
+}
+#settings {
+  min-height: 135px;
+  height: 24vh;
+}
+.profileToolbar,
+.entry {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+.profileToolbar {
+  margin: 12px 0 5px;
+  font-size: 14px;
+}
+.profileToolbar strong {
+  margin-right: auto;
+}
+.profileToolbar button,
+.entry > button:last-child {
+  min-height: 41px;
+  color: var(--blue);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.entry {
+  border-bottom: 1px solid var(--line);
+}
+.entry .choice {
+  min-width: 0;
+}
+.entry:last-of-type {
+  margin-bottom: 18px;
+}
+#named .actions {
+  margin-top: 18px;
+}
+.proposed strong {
+  font-size: 12px;
+}
+.proposed small {
+  margin-top: 3px;
 }

@@ -6,7 +6,6 @@ import {
   project,
   groupPlan,
   validate,
-  importProject,
   candidates,
   translate,
   stickDelta,
@@ -17,6 +16,7 @@ import { icon, logo } from './icons.js'
 import { angle, poseValues, sensorRow, calibrationForm, fullScale } from './sensor.js'
 import { Trace } from './trace.js'
 import { scope, plot, bindScope } from './scope.js'
+import { profileUI } from './profile-ui.js'
 import { saveFile } from './files.js'
 import { mountScene } from './scene.js'
 
@@ -412,7 +412,7 @@ function mapping() {
     )
     .join('')}</article>
   <div class="actions"><button data-act="defaults">${icon('reset', 16)}恢复默认</button><button class="primary" data-act="${templates[id].flex ? 'new' : 'bench'}">${icon('plus', 17)}${templates[id].flex ? '添加通道' : '自定义实验台'}</button></div>
-  <button class="wide" data-act="profile">${icon('copy', 17)}导入或复制方案</button><p>点击通道调整模式、引脚和范围。上方展示可用资源，位置不代表实物排针顺序。</p>`
+  <div class="actions mapFooter"><button data-act="profile">${icon('copy', 17)}通道方案</button><button data-act="settings">${icon('device', 17)}板端配置</button></div><p>点击通道调整模式、引脚和范围。上方展示可用资源，位置不代表实物排针顺序。</p>`
 }
 function allowEdit() {
   if (!editable()) {
@@ -507,6 +507,36 @@ function storeProject(next) {
     toast(e.message)
   }
 }
+const profiles = profileUI({
+  current: () => ({
+    profile: { version: 1, board, template: id, channels },
+    sim,
+    caps,
+    linked: !!session || busy || scanning,
+  }),
+  allowEdit,
+  save,
+  sheet,
+  toast,
+  apply(template, next) {
+    const previous = id
+    try {
+      validate(template, next, caps)
+      id = template
+      if (!save(key(), next)) {
+        id = previous
+        return
+      }
+      init(next)
+      if (sim) save('template', id)
+      go('map')
+      toast('已应用方案，未发送输出指令')
+    } catch (e) {
+      id = previous
+      toast(e.message)
+    }
+  },
+})
 function exportTrace() {
   if (session) {
     if (!trace.frozen) {
@@ -562,7 +592,8 @@ window.pinFile = (kind, value) => {
     render()
     if (cert) showCertificate()
     else toast('已移除证书')
-  } else if (kind === 'error') toast(value)
+  } else if (kind === 'json') profiles.open(value)
+  else if (kind === 'error') toast(value)
   else if (kind === 'saved') toast('文件已保存')
 }
 function endLink(reason) {
@@ -777,6 +808,7 @@ function action(cmd) {
   const [a, arg] = cmd.split(':'),
     i = +arg,
     c = channels[i]
+  if (profiles.command(a, i)) return
   if (Object.hasOwn(tabs, a)) {
     go(a)
     return
@@ -900,27 +932,6 @@ function action(cmd) {
       trace.primary = 0
       trace.compare = 1
       go('wave')
-      break
-    case 'profile':
-      sheet(
-        '通道方案',
-        `<p>仅包含板卡型号、模板和引脚配置。粘贴同型号、同模板的方案，可替换本机映射。</p>
-      <textarea id="profile" maxlength="8192" spellcheck="false" aria-label="通道方案 JSON"></textarea>
-      <div class="actions"><button data-act="copy">复制方案</button><button data-act="import" class="primary">校验并导入</button></div>`,
-      )
-      $('#profile').value = JSON.stringify({ version: 1, board, template: id, channels }, null, 2)
-      break
-    case 'copy':
-      $('#profile').select()
-      toast(document.execCommand('copy') ? '已复制' : '长按选区复制')
-      break
-    case 'import':
-      if (!allowEdit()) return
-      try {
-        storeProject(importProject($('#profile').value, board, id, caps))
-      } catch (e) {
-        toast(e.message)
-      }
       break
     case 'defaults':
       if (allowEdit())

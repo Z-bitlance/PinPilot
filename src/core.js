@@ -167,6 +167,8 @@ export function validate(id, list, caps) {
     const { pin, mode, label, min, max, start, reverse } = channel
     if (
       !Number.isInteger(pin) ||
+      pin < 0 ||
+      pin > 99 ||
       typeof mode !== 'string' ||
       !Object.hasOwn(modes, mode) ||
       !caps[pin]?.includes(mode)
@@ -211,8 +213,8 @@ export function validate(id, list, caps) {
   return list
 }
 // A saved project carries no credentials, addresses, readings or runtime authority.
-export function importProject(text, board, id, caps) {
-  if (text.length > 8192) throw Error('方案过长')
+export function decodeProfile(text) {
+  if (typeof text !== 'string' || text.length > 8192) throw Error('方案过长')
   let data
   try {
     data = JSON.parse(text)
@@ -222,9 +224,12 @@ export function importProject(text, board, id, caps) {
   if (
     !data ||
     data.version !== 1 ||
-    data.board !== board ||
-    data.template !== id ||
-    !Array.isArray(data.channels)
+    typeof data.board !== 'string' ||
+    !/^[A-Z0-9_-]{1,9}$/.test(data.board) ||
+    typeof data.template !== 'string' ||
+    !Object.hasOwn(templates, data.template) ||
+    !Array.isArray(data.channels) ||
+    data.channels.length > 8
   )
     throw Error('版本、板卡或模板不匹配')
   const cleaned = data.channels.map((c) => {
@@ -241,7 +246,22 @@ export function importProject(text, board, id, caps) {
       ...(scale === undefined ? {} : { scale }),
     }
   })
-  return validate(id, cleaned, caps)
+  const { board, template } = data
+  // Check the shape without assuming the source board is still attached.
+  const allowed = Object.fromEntries(
+    cleaned.map(({ pin }) => {
+      if (!Number.isInteger(pin)) throw Error('引脚编号无效')
+      return [pin, 'SPOIA']
+    }),
+  )
+  const channels = validate(template, cleaned, allowed)
+  return { version: 1, board, template, channels }
+}
+
+export function importProject(text, board, id, caps) {
+  const input = decodeProfile(text)
+  if (input.board !== board || input.template !== id) throw Error('板卡或模板不匹配')
+  return validate(id, input.channels, caps)
 }
 export function candidates(channels, caps, index, flex) {
   const old = channels[index]
